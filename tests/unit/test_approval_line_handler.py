@@ -575,3 +575,21 @@ class TestSetApprovalLine:
         handler = ApprovalLineHandler()
         assert handler.set_approval_line(dlg, TARGET, immediate_wait) is False
         assert dlg.confirm_button.clicks == 0
+
+
+def test_known_department_can_be_restaged_when_an_unrelated_department_times_out():
+    tree = FakeTree("한국교원대학교", {"IT": ["Kim Manager"], "Unavailable": []})
+    tree.get_item(["한국교원대학교", "Unavailable"]).child_hint = 1
+    rows = FakeListView([["Staff", "", "", "Kim"]])
+    dialog = FakeDialog(tree, rows)
+
+    def add_selected():
+        department = tree.get_item(["한국교원대학교", "IT"])
+        assert department.children()[0].selected
+        rows.prepend(["Manager", "", "", "Kim"])
+
+    dialog.add_button._effect = add_selected
+    assert ApprovalLineHandler().set_approval_line(
+        dialog, [Approver("IT", "Kim")], immediate_wait
+    )
+    assert rows.get_item(0, 0)["text"] == "Manager"

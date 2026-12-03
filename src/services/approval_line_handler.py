@@ -211,14 +211,13 @@ class ApprovalLineHandler(ApprovalOrgChart):
             # basis for reusing an existing row by name.
             names = [approver.name for approver in staged]
             matches = self._scan_org_members(dialog, names, wait_for_condition)
-            if matches is None:
-                return False
-            keep = [
-                approver.name
-                for approver in staged
-                if matches[approver.name] == [approver]
-                and current.count(approver.name) == 1
-            ]
+            if matches is not None:
+                keep = [
+                    approver.name
+                    for approver in staged
+                    if matches[approver.name] == [approver]
+                    and current.count(approver.name) == 1
+                ]
         if not self._remove_extras(dialog, listview, keep, wait_for_condition):
             return False
         return self._stage_missing(

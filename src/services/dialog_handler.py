@@ -56,7 +56,11 @@ class DialogHandler(ConfirmDialogReader):
             if not confirm_window.exists():
                 return DocumentFlowState.CONTINUE
 
-            # 창의 텍스트 내용을 확인하여 상태 결정
+            flow_question = self._read_flow_question(confirm_window.wrapper_object())
+            if flow_question != DocumentFlowState.UNKNOWN:
+                return flow_question
+
+            # Preserve the diagnostic reader for other dialog actions.
             window_text = self.get_confirm_dialog_text()
             action = self.dialog_classifier.classify_dialog_action(window_text)
 
@@ -112,33 +116,39 @@ class DialogHandler(ConfirmDialogReader):
     def handle_document_flow_dialog(
         self,
         state: str,
-        click_button: Callable[[Any], bool],
+        click_button: Callable[[str, Any], bool],
         wait_for_condition: Callable[..., bool],
         auto_continue: bool,
+        *,
+        confirm: bool = True,
     ) -> bool | DocumentFlowState:
         """Confirm the requested prompt and report when another prompt is pending."""
         dialog = self.dlg.child_window(title="확인", control_type="Window")
         if not dialog.exists():
-            return state == DocumentFlowState.CONTINUE
+            return confirm and state == DocumentFlowState.CONTINUE
         original = dialog.wrapper_object()
         action = self._read_flow_question(original)
         if state == DocumentFlowState.EXIT:
-            if action == DocumentFlowState.EXIT:
-                click_button(original)
+            if confirm and action == DocumentFlowState.EXIT:
+                click_button("confirm", original)
             return False
         if state != DocumentFlowState.CONTINUE or action != DocumentFlowState.CONTINUE:
             logger.warning("Refusing unexpected flow prompt: %s", action)
             return False
+        if not confirm:
+            click_button("cancel", original)
+            return False
 
         previous_title = self.dlg.window_text()
+        original_id = original.element_info.runtime_id
         logger.info("Continuing to next document (automatic=%s)", auto_continue)
-        if not click_button(original):
+        if not click_button("confirm", original):
             return False
         outcome: bool | DocumentFlowState = False
 
         def observe_transition() -> bool:
             nonlocal outcome
-            outcome = self._next_document_outcome(dialog, original, previous_title)
+            outcome = self._next_document_outcome(dialog, original_id, previous_title)
             return bool(outcome)
 
         if not wait_for_condition(
@@ -153,15 +163,12 @@ class DialogHandler(ConfirmDialogReader):
         text = " ".join(self.get_quick_dialog_text(dialog).split())
         if text not in UIConfig.RECEPTION_RESULT_MESSAGES:
             return DocumentFlowState.UNKNOWN
-        action = self.dialog_classifier.classify_dialog_action(text)
-        if action == DialogAction.EXIT:
+        if text.endswith(UIConfig.DOCUMENT_EXIT_QUESTION):
             return DocumentFlowState.EXIT
-        if action == DialogAction.CONTINUE:
-            return DocumentFlowState.CONTINUE
-        return DocumentFlowState.UNKNOWN
+        return DocumentFlowState.CONTINUE
 
     def _next_document_outcome(
-        self, dialog: Any, original: Any, previous_title: str
+        self, dialog: Any, original_id: Any, previous_title: str
     ) -> bool | DocumentFlowState:
         """Distinguish document readiness from a known modal follow-up."""
         if dialog.exists():
@@ -169,10 +176,10 @@ class DialogHandler(ConfirmDialogReader):
             action = self._read_flow_question(current)
             if action == DocumentFlowState.EXIT:
                 return action
-            if (
-                action != DocumentFlowState.CONTINUE
-                or current.element_info == original.element_info
-            ):
+            if action != DocumentFlowState.CONTINUE or not original_id:
+                return False
+            current_id = current.element_info.runtime_id
+            if not current_id or current_id == original_id:
                 return False
             title = self.dlg.window_text()
             return action if title.strip() and title != previous_title else False

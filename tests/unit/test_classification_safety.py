@@ -287,3 +287,54 @@ def test_main_handles_exit_followup_before_reading_document(monkeypatch):
         main.DocumentFlowState.EXIT
     )
     summary.assert_called_once_with(0, 0)
+
+
+@pytest.mark.parametrize("answer", [None, "", "   "])
+def test_interactive_continuation_without_answer_leaves_dialog_untouched(
+    monkeypatch, answer
+):
+    app = main.Main.__new__(main.Main)
+    app.auto_continue = False
+    app.collector = Mock()
+    monkeypatch.setattr(main, "get_timed_text_input", lambda *args, **kwargs: answer)
+
+    assert app._handle_flow_state(main.DocumentFlowState.CONTINUE) is False
+    assert app.collector.mock_calls == []
+
+
+def test_run_attempts_pending_learning_even_if_flow_read_raises(monkeypatch):
+    app = main.Main.__new__(main.Main)
+    app.auto_continue = True
+    app.collector = Mock()
+    app.collector.check_document_flow_state.side_effect = ValueError(
+        "window unavailable"
+    )
+    app._flush_all_pending_updates = Mock()
+    monkeypatch.setattr(main, "clear_screen", Mock())
+
+    with pytest.raises(ValueError, match="window unavailable"):
+        app.run()
+
+    app._flush_all_pending_updates.assert_called_once_with()
+
+
+def test_automatic_mode_requests_consent_to_a_second_continuation(monkeypatch):
+    app = main.Main.__new__(main.Main)
+    app.auto_continue = True
+    app.collector = Mock()
+    app.collector.check_document_flow_state.return_value = (
+        main.DocumentFlowState.CONTINUE
+    )
+    app.collector.handle_document_flow_dialog.return_value = (
+        main.DocumentFlowState.CONTINUE
+    )
+    app._flush_all_pending_updates = Mock()
+    monkeypatch.setattr(main, "clear_screen", Mock())
+    read = Mock(return_value=None)
+    monkeypatch.setattr(main, "get_timed_text_input", read)
+
+    app.run()
+
+    read.assert_called_once()
+    app.collector.handle_document_flow_dialog.assert_called_once()
+    app.collector.get_official_title.assert_not_called()

@@ -322,7 +322,7 @@ def test_next_document_waits_for_loading_before_returning_a_title():
 
     collector.dlg.window_text.side_effect = live_title
     collector.button_controller = Mock()
-    collector.button_controller.click_flow_confirmation.side_effect = click
+    collector.button_controller.click_flow_button.side_effect = click
     collector.dialog_classifier = DialogClassifier()
     collector.dialog_handler = DialogHandler(collector.dlg, collector.dialog_classifier)
     collector.dialog_handler.get_quick_dialog_text = Mock(
@@ -341,7 +341,7 @@ def test_next_document_timeout_stops_before_reusing_previous_title():
     collector.dlg.window_text.return_value = "전자결재: previous"
     collector.dlg.child_window.return_value.exists.return_value = True
     collector.button_controller = Mock()
-    collector.button_controller.click_flow_confirmation.return_value = True
+    collector.button_controller.click_flow_button.return_value = True
     collector.dialog_classifier = DialogClassifier()
     collector.dialog_handler = DialogHandler(collector.dlg, collector.dialog_classifier)
     collector.dialog_handler.get_quick_dialog_text = Mock(
@@ -357,7 +357,7 @@ def test_initial_document_without_flow_prompt_needs_no_transition():
     collector.button_controller = Mock()
     collector.dialog_handler = DialogHandler(collector.dlg, DialogClassifier())
     assert collector.handle_document_flow_dialog(DocumentFlowState.CONTINUE)
-    collector.button_controller.click_flow_confirmation.assert_not_called()
+    collector.button_controller.click_flow_button.assert_not_called()
 
 
 def test_continuation_does_not_confirm_an_unreviewed_approval_prompt():
@@ -371,7 +371,7 @@ def test_continuation_does_not_confirm_an_unreviewed_approval_prompt():
         return_value=("결재를 진행하시겠습니까?")
     )
     assert not collector.handle_document_flow_dialog(DocumentFlowState.CONTINUE)
-    collector.button_controller.click_flow_confirmation.assert_not_called()
+    collector.button_controller.click_flow_button.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -522,10 +522,10 @@ def test_transition_handles_only_verified_followup_prompts(body, title, expected
         side_effect=["다음 문서를 처리하겠습니까?", body]
     )
     collector.button_controller = Mock()
-    collector.button_controller.click_flow_confirmation.return_value = True
+    collector.button_controller.click_flow_button.return_value = True
 
     assert collector.handle_document_flow_dialog(DocumentFlowState.CONTINUE) == expected
-    collector.button_controller.click_flow_confirmation.assert_called_once()
+    collector.button_controller.click_flow_button.assert_called_once()
 
 
 def test_missing_approval_button_raises_lookup_error():
@@ -544,6 +544,31 @@ def test_flow_confirmation_uses_only_the_retained_wrapper():
     button.window_text.return_value = "예(Y)"
     dialog.descendants.return_value = [button]
 
-    assert ButtonController(main_window).click_flow_confirmation(dialog)
+    assert ButtonController(main_window).click_flow_button("confirm", dialog)
     button.click.assert_called_once_with()
     main_window.child_window.assert_not_called()
+
+
+def test_continuation_decline_cannot_cancel_an_approval_prompt():
+    collector = make_collector()
+    collector.dlg = Mock()
+    collector.dialog_handler = DialogHandler(collector.dlg, DialogClassifier())
+    collector.dialog_handler.get_quick_dialog_text = Mock(
+        return_value="결재를 진행하시겠습니까?"
+    )
+    collector.button_controller = Mock()
+    assert not collector.handle_document_flow_dialog(
+        DocumentFlowState.CONTINUE, auto_continue=False, confirm=False
+    )
+    assert collector.button_controller.mock_calls == []
+
+
+def test_exit_question_keeps_priority_after_normalizing_complete_body():
+    dialog = Mock()
+    collector = make_collector()
+    collector.dlg = Mock()
+    handler = DialogHandler(collector.dlg, DialogClassifier())
+    handler.get_quick_dialog_text = Mock(
+        return_value="결재문서가 완료되었습니다.\n\n종료하시겠습니까?"
+    )
+    assert handler._read_flow_question(dialog) == DocumentFlowState.EXIT

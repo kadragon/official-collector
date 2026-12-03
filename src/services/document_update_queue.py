@@ -43,10 +43,6 @@ class DocumentUpdateQueue:
             if update["title"] != processed_title
         ]
 
-    # ============================================================================
-    # 배치 업데이트 메서드들
-    # ============================================================================
-
     def _queue_reception_update(
         self,
         title: str,
@@ -95,7 +91,6 @@ class DocumentUpdateQueue:
             card_count_original,
         )
 
-        # Deduplication: 동일한 title의 경우 가장 최근 값만 유지
         deduplicated_receptions = self._deduplicate_updates(
             self.pending_reception_updates, key="title"
         )
@@ -122,12 +117,10 @@ class DocumentUpdateQueue:
                 card_count_original - card_count,
             )
 
-        # 접수 문서 배치 업데이트 (임베딩 재사용)
         success_count = 0
         failed_receptions = []
         for update in deduplicated_receptions:
             try:
-                # 임베딩이 있으면 재사용, 없으면 기존 메서드 사용
                 if update.get("embedding") is not None:
                     saved = self.supabase_service.upsert_reception_with_embedding(
                         update["title"],
@@ -156,12 +149,10 @@ class DocumentUpdateQueue:
             "접수 문서 배치 업데이트 완료: %d/%d", success_count, reception_count
         )
 
-        # 과제 카드 배치 업데이트 (임베딩 재사용)
         success_count = 0
         failed_cards = []
         for update in deduplicated_cards:
             try:
-                # 임베딩이 있으면 재사용, 없으면 기존 메서드 사용
                 if update.get("embedding") is not None:
                     saved = self.supabase_service.upsert_card_with_embedding(
                         update["title"], update["card_name"], update["embedding"]
@@ -183,7 +174,6 @@ class DocumentUpdateQueue:
 
         logger.info("과제 카드 배치 업데이트 완료: %d/%d", success_count, card_count)
 
-        # Retain only failed latest mappings for the next flush in this process.
         self.pending_reception_updates = failed_receptions
         self.pending_card_updates = failed_cards
 
@@ -215,7 +205,6 @@ class DocumentUpdateQueue:
                 # 동일한 키의 경우 가장 마지막 인덱스 저장 (최신 값 우선)
                 seen[key_value] = idx
 
-        # seen에 있는 인덱스만 유지
         deduplicated = [updates[idx] for idx in sorted(seen.values())]
         return deduplicated
 

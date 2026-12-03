@@ -559,15 +559,16 @@ class OfficialCollector:
         return self.dialog_handler.check_document_flow_state()
 
     def handle_document_flow_dialog(
-        self, state: str, auto_continue: bool = True
+        self, state: str, auto_continue: bool = True, *, confirm: bool = True
     ) -> bool | DocumentFlowState:
         """Handle a flow dialog or report a verified follow-up for the caller."""
         try:
             return self.dialog_handler.handle_document_flow_dialog(
                 state,
-                self.button_controller.click_flow_confirmation,
+                self.button_controller.click_flow_button,
                 self._wait_for_condition,
                 auto_continue,
+                confirm=confirm,
             )
         except RPA_ERRORS as error:
             logger.warning("Document flow dialog unavailable: %s", error)

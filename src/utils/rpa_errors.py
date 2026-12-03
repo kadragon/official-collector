@@ -12,7 +12,7 @@ class _UnavailableCOMError(Exception):
 
 
 COMError: type[Exception] = getattr(_ctypes, "COMError", _UnavailableCOMError)
-_BASE_ERRORS = (AttributeError, RuntimeError, OSError, COMError)
+_BASE_ERRORS = (AttributeError, RuntimeError, OSError, ValueError, IndexError, COMError)
 
 try:
     from pywinauto.findbestmatch import MatchError

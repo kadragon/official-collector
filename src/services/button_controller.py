@@ -193,10 +193,12 @@ class ButtonController:
         """
         return self.click_dialog_button_unified("confirm")
 
-    def click_flow_confirmation(self, dialog: Any) -> bool:
-        """Click a known confirmation button on the retained dialog wrapper."""
+    def click_flow_button(self, button_type: str, dialog: Any) -> bool:
+        """Click a known flow-dialog button on the retained wrapper."""
         try:
-            titles = {title for title, _ in UIConfig.DIALOG_BUTTON_PATTERNS["confirm"]}
+            titles = {
+                title for title, _ in UIConfig.DIALOG_BUTTON_PATTERNS[button_type]
+            }
             buttons = [
                 button
                 for button in dialog.descendants(control_type="Button")
@@ -205,12 +207,14 @@ class ButtonController:
                 and button.is_enabled()
             ]
             if len(buttons) != 1:
-                logger.warning("Flow confirmation button missing or ambiguous")
+                logger.warning(
+                    "Flow dialog %s button missing or ambiguous", button_type
+                )
                 return False
             buttons[0].click()
             return True
         except RPA_ERRORS as error:
-            logger.warning("Flow confirmation click failed: %s", error)
+            logger.warning("Flow dialog %s click failed: %s", button_type, error)
             return False
 
     def click_approval_button(self) -> bool:

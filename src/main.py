@@ -105,52 +105,74 @@ class Main:
         print_info("문서 처리를 시작합니다...")
 
         processed_count = success_count = 0
-        flow_state = self.collector.check_document_flow_state()
-        while True:
-            outcome = self._handle_flow_state(flow_state)
-            if isinstance(outcome, DocumentFlowState):
-                flow_state = outcome
-                continue
-            if not outcome:
-                break
-
-            title = self.collector.get_official_title()
-            processed_count += 1
-            stage = self._classify_document(title)
-            if stage is None:
-                print_warning("문서 단계를 읽지 못해 처리를 중단합니다")
-                break
-            if not self._is_current_document(title):
-                break
-
-            successful = self._handle_document_stage(stage, title)
-            success_count += int(successful)
-            if not successful or stage == 2:
-                break
-            wait_for_document_turnaround()
-            clear_screen()
+        try:
             flow_state = self.collector.check_document_flow_state()
+            followup = False
+            while True:
+                outcome = self._handle_flow_state(flow_state, followup=followup)
+                if isinstance(outcome, DocumentFlowState):
+                    flow_state = outcome
+                    followup = True
+                    continue
+                if not outcome:
+                    break
 
-        self._flush_all_pending_updates()
+                title = self.collector.get_official_title()
+                processed_count += 1
+                stage = self._classify_document(title)
+                if stage is None:
+                    print_warning("문서 단계를 읽지 못해 처리를 중단합니다")
+                    break
+                if not self._is_current_document(title):
+                    break
+
+                successful = self._handle_document_stage(stage, title)
+                success_count += int(successful)
+                if not successful or stage == 2:
+                    break
+                wait_for_document_turnaround()
+                clear_screen()
+                flow_state = self.collector.check_document_flow_state()
+                followup = False
+        finally:
+            self._flush_all_pending_updates()
         print_final_result(success_count, processed_count)
 
-    def _handle_flow_state(self, state: DocumentFlowState) -> bool | DocumentFlowState:
+    def _handle_flow_state(
+        self, state: DocumentFlowState, *, followup: bool = False
+    ) -> bool | DocumentFlowState:
         """Resolve a flow prompt before reading the current document."""
         if state == DocumentFlowState.EXIT:
             print_info("문서 처리를 종료합니다.")
             self.collector.handle_document_flow_dialog(state)
             return False
         if state == DocumentFlowState.CONTINUE:
-            if not self.auto_continue:
+            if followup or not self.auto_continue:
+                prompt = (
+                    "후속 확인창이 나타났습니다. 다음 문서를 처리하시겠습니까? (y/n)"
+                    if followup
+                    else "다음 문서를 처리하시겠습니까? (y/n)"
+                )
                 answer = get_timed_text_input(
-                    "다음 문서를 처리하시겠습니까? (y/n)",
+                    prompt,
                     timeout=TimeoutConfig.USER_SELECTION_WAIT,
                 )
-                if answer is None or answer.lower().strip() in ("n", "no", "아니오"):
-                    print_info("문서 처리를 종료합니다.")
-                    self.collector.handle_cancel_dialog()
+                if not answer or not answer.strip():
+                    print_info("입력이 없어 문서 처리를 중단합니다.")
                     return False
-            return self.collector.handle_document_flow_dialog(state, self.auto_continue)
+                choice = answer.lower().strip()
+                if choice in ("n", "no", "아니오"):
+                    print_info("문서 처리를 종료합니다.")
+                    self.collector.handle_document_flow_dialog(
+                        state, self.auto_continue, confirm=False
+                    )
+                    return False
+                if followup and choice not in ("y", "yes", "예"):
+                    print_warning("후속 확인창의 응답을 확인하지 못해 중단합니다.")
+                    return False
+            return self.collector.handle_document_flow_dialog(
+                state, self.auto_continue and not followup
+            )
 
         print_warning("알 수 없는 대화상자가 나타났습니다.")
         if self.auto_continue:
@@ -169,8 +191,9 @@ class Main:
                 if self.collector.handle_confirm_dialog()
                 else False
             )
-        print_info("사용자 선택: 처리 종료")
-        self.collector.handle_cancel_dialog()
+        if answer and answer.strip():
+            print_info("사용자 선택: 처리 종료")
+            self.collector.handle_cancel_dialog()
         return False
 
     def _handle_document_stage(self, stage: int, title: str) -> bool:
@@ -504,7 +527,15 @@ def _handle_task_card_deletion(
         else:
             print_success("삭제 작업이 취소되었습니다.")
 
-    except (OSError, sqlite3.Error, HTTPError, APIError, IndexError) as e:
+    except (
+        OSError,
+        sqlite3.Error,
+        HTTPError,
+        APIError,
+        IndexError,
+        KeyError,
+        TypeError,
+    ) as e:
         logger.error("Selected deletion failed: %s", e)
         print_error(f"삭제 처리 중 오류 발생: {e}")
 
@@ -529,7 +560,15 @@ def _handle_reception_deletion(
         else:
             print_success("삭제 작업이 취소되었습니다.")
 
-    except (OSError, sqlite3.Error, HTTPError, APIError, IndexError) as e:
+    except (
+        OSError,
+        sqlite3.Error,
+        HTTPError,
+        APIError,
+        IndexError,
+        KeyError,
+        TypeError,
+    ) as e:
         logger.error("Selected deletion failed: %s", e)
         print_error(f"삭제 처리 중 오류 발생: {e}")
 
