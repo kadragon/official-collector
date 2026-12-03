@@ -10,7 +10,7 @@ from config import TimeoutConfig
 from config import UIConfig
 from services.button_controller import ButtonController
 from services.official_service import OfficialCollector
-from services.dialog_handler import DocumentFlowState
+from services.dialog_handler import DocumentFlowState, FollowupContinuation
 from services.dialog_handler import DialogHandler
 from services.approval_line_handler import ApprovalLineHandler
 from services.window_manager import WindowManager
@@ -504,7 +504,7 @@ def test_review_success_requires_confirmation_and_transition(
     "body, title, expected",
     [
         ("종료하시겠습니까?", "previous", DocumentFlowState.EXIT),
-        ("다음 문서를 처리하겠습니까?", "next", DocumentFlowState.CONTINUE),
+        ("다음 문서를 처리하겠습니까?", "next", FollowupContinuation((42, 2))),
         ("다음 문서를 처리하겠습니까?", "previous", False),
         ("결재를 진행하시겠습니까?", "next", False),
     ],
@@ -514,7 +514,10 @@ def test_transition_handles_only_verified_followup_prompts(body, title, expected
     collector.dlg = Mock()
     dialog = collector.dlg.child_window.return_value
     dialog.exists.return_value = True
-    dialog.wrapper_object.side_effect = [Mock(), Mock()]
+    first, second = Mock(), Mock()
+    first.element_info.runtime_id = (42, 1)
+    second.element_info.runtime_id = (42, 2)
+    dialog.wrapper_object.side_effect = [first, second]
     collector.dlg.window_text.side_effect = ["previous", title]
     collector.dialog_classifier = DialogClassifier()
     collector.dialog_handler = DialogHandler(collector.dlg, collector.dialog_classifier)
@@ -572,3 +575,23 @@ def test_exit_question_keeps_priority_after_normalizing_complete_body():
         return_value="결재문서가 완료되었습니다.\n\n종료하시겠습니까?"
     )
     assert handler._read_flow_question(dialog) == DocumentFlowState.EXIT
+
+
+def test_followup_consent_refuses_a_replaced_dialog():
+    collector = make_collector()
+    collector.dlg = Mock()
+    current = collector.dlg.child_window.return_value.wrapper_object.return_value
+    current.element_info.runtime_id = (42, 2)
+    collector.dialog_handler = DialogHandler(collector.dlg, DialogClassifier())
+    collector.dialog_handler.get_quick_dialog_text = Mock(
+        return_value="다음 문서를 처리하겠습니까?"
+    )
+    collector.button_controller = Mock()
+
+    assert (
+        collector.handle_document_flow_dialog(
+            DocumentFlowState.CONTINUE, expected_dialog_id=(42, 1)
+        )
+        is False
+    )
+    assert collector.button_controller.mock_calls == []

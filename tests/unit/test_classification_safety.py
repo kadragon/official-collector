@@ -325,8 +325,8 @@ def test_automatic_mode_requests_consent_to_a_second_continuation(monkeypatch):
     app.collector.check_document_flow_state.return_value = (
         main.DocumentFlowState.CONTINUE
     )
-    app.collector.handle_document_flow_dialog.return_value = (
-        main.DocumentFlowState.CONTINUE
+    app.collector.handle_document_flow_dialog.return_value = main.FollowupContinuation(
+        (42, 2)
     )
     app._flush_all_pending_updates = Mock()
     monkeypatch.setattr(main, "clear_screen", Mock())
@@ -338,3 +338,27 @@ def test_automatic_mode_requests_consent_to_a_second_continuation(monkeypatch):
     read.assert_called_once()
     app.collector.handle_document_flow_dialog.assert_called_once()
     app.collector.get_official_title.assert_not_called()
+
+
+def test_interrupted_final_approval_does_not_flush_unverified_learning(monkeypatch):
+    app = main.Main.__new__(main.Main)
+    app.auto_continue = True
+    app.collector = Mock()
+    app.collector.check_document_flow_state.return_value = (
+        main.DocumentFlowState.CONTINUE
+    )
+    app.collector.handle_document_flow_dialog.return_value = True
+    app.collector.get_official_title.return_value = "전자결재: pending"
+    app.collector.approve_reviewed_document.side_effect = KeyboardInterrupt
+    app._classify_document = Mock(return_value=3)
+    app.task_card_handler = Mock()
+    app.task_card_handler.capture.return_value = "New Card"
+    store = Mock()
+    store.retrieve_card_by_title.return_value = "Suggested Card"
+    app.document_processor = DocumentProcessor(store, [], [], [])
+    monkeypatch.setattr(main, "clear_screen", Mock())
+
+    with pytest.raises(KeyboardInterrupt):
+        app.run()
+
+    store.upsert_card_embedding.assert_not_called()

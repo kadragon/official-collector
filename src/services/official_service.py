@@ -21,7 +21,11 @@ from dialogs.dialog_classifier import DialogClassifier, DialogAction
 # Import new modular components
 from services.window_manager import WindowManager
 from services.button_controller import ButtonController
-from services.dialog_handler import DialogHandler, DocumentFlowState
+from services.dialog_handler import (
+    DialogHandler,
+    DocumentFlowState,
+    FollowupContinuation,
+)
 from services.approval_line_handler import ApprovalLineHandler, Approver
 from utils.timed_input import get_timed_input, choose_timed_option
 from ui.rich_console import RichConsole
@@ -559,8 +563,13 @@ class OfficialCollector:
         return self.dialog_handler.check_document_flow_state()
 
     def handle_document_flow_dialog(
-        self, state: str, auto_continue: bool = True, *, confirm: bool = True
-    ) -> bool | DocumentFlowState:
+        self,
+        state: str,
+        auto_continue: bool = True,
+        *,
+        confirm: bool = True,
+        expected_dialog_id: tuple[int, ...] | None = None,
+    ) -> bool | DocumentFlowState | FollowupContinuation:
         """Handle a flow dialog or report a verified follow-up for the caller."""
         try:
             return self.dialog_handler.handle_document_flow_dialog(
@@ -569,6 +578,7 @@ class OfficialCollector:
                 self._wait_for_condition,
                 auto_continue,
                 confirm=confirm,
+                expected_dialog_id=expected_dialog_id,
             )
         except RPA_ERRORS as error:
             logger.warning("Document flow dialog unavailable: %s", error)

@@ -15,7 +15,8 @@ from supabase import SupabaseException
 traceback.install(show_locals=True, width=120, theme="monokai")
 
 from config import config, TimeoutConfig
-from services.official_service import OfficialCollector, DocumentFlowState
+from services.dialog_handler import DocumentFlowState, FollowupContinuation
+from services.official_service import OfficialCollector
 from services.supabase_service import SupabaseService
 from services.openai_embedding_service import OpenAIEmbeddingService
 from services.local_embedding_service import LocalEmbeddingService
@@ -26,6 +27,7 @@ from utils.text_utils import classify_stage, extract_title_from_approval
 from utils.wait_helpers import wait_for_document_turnaround
 from utils.timed_input import choose_timed_option, get_timed_text_input
 from utils.error_handler import setup_logger, handle_pywinauto_error
+from utils.rpa_errors import RPA_ERRORS
 from utils.audit_logger import init_audit_logger
 from utils.monitoring_hooks import init_monitoring_hooks
 from utils.quota_manager import init_quota_manager
@@ -105,74 +107,55 @@ class Main:
         print_info("문서 처리를 시작합니다...")
 
         processed_count = success_count = 0
-        try:
-            flow_state = self.collector.check_document_flow_state()
-            followup = False
-            while True:
-                outcome = self._handle_flow_state(flow_state, followup=followup)
-                if isinstance(outcome, DocumentFlowState):
-                    flow_state = outcome
-                    followup = True
-                    continue
-                if not outcome:
-                    break
+        flow_state: DocumentFlowState | FollowupContinuation = self._read_flow_state()
+        while True:
+            outcome = self._handle_flow_state(flow_state)
+            if isinstance(outcome, (DocumentFlowState, FollowupContinuation)):
+                flow_state = outcome
+                continue
+            if not outcome:
+                break
 
-                title = self.collector.get_official_title()
-                processed_count += 1
-                stage = self._classify_document(title)
-                if stage is None:
-                    print_warning("문서 단계를 읽지 못해 처리를 중단합니다")
-                    break
-                if not self._is_current_document(title):
-                    break
+            title = self.collector.get_official_title()
+            processed_count += 1
+            stage = self._classify_document(title)
+            if stage is None:
+                print_warning("문서 단계를 읽지 못해 처리를 중단합니다")
+                break
+            if not self._is_current_document(title):
+                break
 
-                successful = self._handle_document_stage(stage, title)
-                success_count += int(successful)
-                if not successful or stage == 2:
-                    break
-                wait_for_document_turnaround()
-                clear_screen()
-                flow_state = self.collector.check_document_flow_state()
-                followup = False
-        finally:
-            self._flush_all_pending_updates()
+            successful = self._handle_document_stage(stage, title)
+            success_count += int(successful)
+            if not successful or stage == 2:
+                break
+            wait_for_document_turnaround()
+            clear_screen()
+            flow_state = self._read_flow_state()
+        self._flush_all_pending_updates()
         print_final_result(success_count, processed_count)
 
+    def _read_flow_state(self) -> DocumentFlowState:
+        """Read flow between documents, when all queued mappings are verified."""
+        try:
+            return self.collector.check_document_flow_state()
+        except RPA_ERRORS as error:
+            logger.warning("Document flow read failed: %s", error)
+            self._flush_all_pending_updates()
+            raise
+
     def _handle_flow_state(
-        self, state: DocumentFlowState, *, followup: bool = False
-    ) -> bool | DocumentFlowState:
+        self, state: DocumentFlowState | FollowupContinuation
+    ) -> bool | DocumentFlowState | FollowupContinuation:
         """Resolve a flow prompt before reading the current document."""
         if state == DocumentFlowState.EXIT:
             print_info("문서 처리를 종료합니다.")
             self.collector.handle_document_flow_dialog(state)
             return False
+        if isinstance(state, FollowupContinuation):
+            return self._handle_continuation(state.dialog_id)
         if state == DocumentFlowState.CONTINUE:
-            if followup or not self.auto_continue:
-                prompt = (
-                    "후속 확인창이 나타났습니다. 다음 문서를 처리하시겠습니까? (y/n)"
-                    if followup
-                    else "다음 문서를 처리하시겠습니까? (y/n)"
-                )
-                answer = get_timed_text_input(
-                    prompt,
-                    timeout=TimeoutConfig.USER_SELECTION_WAIT,
-                )
-                if not answer or not answer.strip():
-                    print_info("입력이 없어 문서 처리를 중단합니다.")
-                    return False
-                choice = answer.lower().strip()
-                if choice in ("n", "no", "아니오"):
-                    print_info("문서 처리를 종료합니다.")
-                    self.collector.handle_document_flow_dialog(
-                        state, self.auto_continue, confirm=False
-                    )
-                    return False
-                if followup and choice not in ("y", "yes", "예"):
-                    print_warning("후속 확인창의 응답을 확인하지 못해 중단합니다.")
-                    return False
-            return self.collector.handle_document_flow_dialog(
-                state, self.auto_continue and not followup
-            )
+            return self._handle_continuation()
 
         print_warning("알 수 없는 대화상자가 나타났습니다.")
         if self.auto_continue:
@@ -187,7 +170,7 @@ class Main:
         if answer and answer.lower().strip() in ("y", "yes", "예"):
             print_info("사용자 선택: 다음 문서 처리 계속")
             return (
-                self.collector.check_document_flow_state()
+                self._read_flow_state()
                 if self.collector.handle_confirm_dialog()
                 else False
             )
@@ -195,6 +178,37 @@ class Main:
             print_info("사용자 선택: 처리 종료")
             self.collector.handle_cancel_dialog()
         return False
+
+    def _handle_continuation(
+        self, dialog_id: tuple[int, ...] | None = None
+    ) -> bool | DocumentFlowState | FollowupContinuation:
+        """Honor operator input only on the continuation dialog it refers to."""
+        if dialog_id is None and self.auto_continue:
+            return self.collector.handle_document_flow_dialog(
+                DocumentFlowState.CONTINUE
+            )
+        prompt = (
+            "후속 확인창이 나타났습니다. 다음 문서를 처리하시겠습니까? (y/n)"
+            if dialog_id is not None
+            else "다음 문서를 처리하시겠습니까? (y/n)"
+        )
+        answer = get_timed_text_input(prompt, timeout=TimeoutConfig.USER_SELECTION_WAIT)
+        if not answer or not answer.strip():
+            print_info("입력이 없어 문서 처리를 중단합니다.")
+            return False
+        choice = answer.lower().strip()
+        confirm = choice not in ("n", "no", "아니오")
+        if confirm and dialog_id is not None and choice not in ("y", "yes", "예"):
+            print_warning("후속 확인창의 응답을 확인하지 못해 중단합니다.")
+            return False
+        if not confirm:
+            print_info("문서 처리를 종료합니다.")
+        return self.collector.handle_document_flow_dialog(
+            DocumentFlowState.CONTINUE,
+            False,
+            confirm=confirm,
+            expected_dialog_id=dialog_id,
+        )
 
     def _handle_document_stage(self, stage: int, title: str) -> bool:
         """Dispatch only supported stages, including the consented final stage."""

@@ -6,7 +6,7 @@ Coordinates reception, approval, and flow state using confirmation-window reader
 # Trace: #135, #140, #145
 
 from enum import StrEnum
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple, cast
 from pywinauto.findwindows import ElementNotFoundError, ElementAmbiguousError
 from pywinauto.uia_defines import NoPatternInterfaceError
 
@@ -27,6 +27,12 @@ class DocumentFlowState(StrEnum):
     CONTINUE = "continue"  # 다음 문서 처리 계속
     EXIT = "exit"  # 처리 종료
     UNKNOWN = "unknown"  # 알 수 없는 상태
+
+
+class FollowupContinuation(NamedTuple):
+    """Identity of the follow-up prompt shown when consent is requested."""
+
+    dialog_id: tuple[int, ...]
 
 
 class DialogHandler(ConfirmDialogReader):
@@ -121,12 +127,21 @@ class DialogHandler(ConfirmDialogReader):
         auto_continue: bool,
         *,
         confirm: bool = True,
-    ) -> bool | DocumentFlowState:
+        expected_dialog_id: tuple[int, ...] | None = None,
+    ) -> bool | DocumentFlowState | FollowupContinuation:
         """Confirm the requested prompt and report when another prompt is pending."""
         dialog = self.dlg.child_window(title="확인", control_type="Window")
         if not dialog.exists():
-            return confirm and state == DocumentFlowState.CONTINUE
+            return (
+                expected_dialog_id is None
+                and confirm
+                and state == DocumentFlowState.CONTINUE
+            )
         original = dialog.wrapper_object()
+        original_id = original.element_info.runtime_id
+        if expected_dialog_id is not None and original_id != expected_dialog_id:
+            logger.warning("Flow dialog changed while awaiting operator input")
+            return False
         action = self._read_flow_question(original)
         if state == DocumentFlowState.EXIT:
             if confirm and action == DocumentFlowState.EXIT:
@@ -140,11 +155,10 @@ class DialogHandler(ConfirmDialogReader):
             return False
 
         previous_title = self.dlg.window_text()
-        original_id = original.element_info.runtime_id
         logger.info("Continuing to next document (automatic=%s)", auto_continue)
         if not click_button("confirm", original):
             return False
-        outcome: bool | DocumentFlowState = False
+        outcome: bool | DocumentFlowState | FollowupContinuation = False
 
         def observe_transition() -> bool:
             nonlocal outcome
@@ -169,7 +183,7 @@ class DialogHandler(ConfirmDialogReader):
 
     def _next_document_outcome(
         self, dialog: Any, original_id: Any, previous_title: str
-    ) -> bool | DocumentFlowState:
+    ) -> bool | DocumentFlowState | FollowupContinuation:
         """Distinguish document readiness from a known modal follow-up."""
         if dialog.exists():
             current = dialog.wrapper_object()
@@ -182,7 +196,9 @@ class DialogHandler(ConfirmDialogReader):
             if not current_id or current_id == original_id:
                 return False
             title = self.dlg.window_text()
-            return action if title.strip() and title != previous_title else False
+            if not title.strip() or title == previous_title:
+                return False
+            return FollowupContinuation(cast(tuple[int, ...], current_id))
         title = self.dlg.window_text()
         return bool(title.strip() and title != previous_title and self.dlg.is_enabled())
 
