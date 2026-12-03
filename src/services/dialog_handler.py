@@ -6,7 +6,7 @@ Coordinates reception, approval, and flow state using confirmation-window reader
 # Trace: #135, #140, #145
 
 from enum import StrEnum
-from typing import Any, Callable, NamedTuple, cast
+from typing import Any, Callable, NamedTuple
 from pywinauto.findwindows import ElementNotFoundError, ElementAmbiguousError
 from pywinauto.uia_defines import NoPatternInterfaceError
 
@@ -30,9 +30,9 @@ class DocumentFlowState(StrEnum):
 
 
 class FollowupContinuation(NamedTuple):
-    """Identity of the follow-up prompt shown when consent is requested."""
+    """Retained UIA wrapper for the prompt shown before operator consent."""
 
-    dialog_id: tuple[int, ...]
+    dialog: Any
 
 
 class DialogHandler(ConfirmDialogReader):
@@ -127,21 +127,24 @@ class DialogHandler(ConfirmDialogReader):
         auto_continue: bool,
         *,
         confirm: bool = True,
-        expected_dialog_id: tuple[int, ...] | None = None,
+        followup: FollowupContinuation | None = None,
     ) -> bool | DocumentFlowState | FollowupContinuation:
         """Confirm the requested prompt and report when another prompt is pending."""
         dialog = self.dlg.child_window(title="확인", control_type="Window")
         if not dialog.exists():
-            return (
-                expected_dialog_id is None
-                and confirm
-                and state == DocumentFlowState.CONTINUE
-            )
+            return followup is None and confirm and state == DocumentFlowState.CONTINUE
         original = dialog.wrapper_object()
+        if followup is not None:
+            retained = followup.dialog
+            # UIA runtime IDs can be reused. Element-info equality uses CompareElements.
+            if (
+                not retained.is_visible()
+                or original.element_info != retained.element_info
+            ):
+                logger.warning("Flow dialog changed while awaiting operator input")
+                return False
+            original = retained
         original_id = original.element_info.runtime_id
-        if expected_dialog_id is not None and original_id != expected_dialog_id:
-            logger.warning("Flow dialog changed while awaiting operator input")
-            return False
         action = self._read_flow_question(original)
         if state == DocumentFlowState.EXIT:
             if confirm and action == DocumentFlowState.EXIT:
@@ -198,7 +201,7 @@ class DialogHandler(ConfirmDialogReader):
             title = self.dlg.window_text()
             if not title.strip() or title == previous_title:
                 return False
-            return FollowupContinuation(cast(tuple[int, ...], current_id))
+            return FollowupContinuation(current)
         title = self.dlg.window_text()
         return bool(title.strip() and title != previous_title and self.dlg.is_enabled())
 

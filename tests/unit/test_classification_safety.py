@@ -326,7 +326,7 @@ def test_automatic_mode_requests_consent_to_a_second_continuation(monkeypatch):
         main.DocumentFlowState.CONTINUE
     )
     app.collector.handle_document_flow_dialog.return_value = main.FollowupContinuation(
-        (42, 2)
+        Mock()
     )
     app._flush_all_pending_updates = Mock()
     monkeypatch.setattr(main, "clear_screen", Mock())
@@ -362,3 +362,39 @@ def test_interrupted_final_approval_does_not_flush_unverified_learning(monkeypat
         app.run()
 
     store.upsert_card_embedding.assert_not_called()
+
+
+def test_missing_next_title_flushes_prior_verified_mappings(monkeypatch):
+    from pywinauto.findwindows import ElementNotFoundError
+
+    app = main.Main.__new__(main.Main)
+    app.auto_continue = True
+    app.collector = Mock()
+    app.collector.check_document_flow_state.return_value = (
+        main.DocumentFlowState.CONTINUE
+    )
+    app.collector.handle_document_flow_dialog.return_value = True
+    app._classify_document = Mock(return_value=3)
+    app.task_card_handler = Mock()
+    app.task_card_handler.capture.return_value = "Verified Card"
+    backend = Mock()
+    backend.retrieve_card_by_title.return_value = "Suggested Card"
+    backend.upsert_card_embedding.return_value = True
+    app.document_processor = DocumentProcessor(backend, [], [], [])
+    monkeypatch.setattr(main, "wait_for_document_turnaround", Mock())
+    monkeypatch.setattr(main, "clear_screen", Mock())
+
+    def read_title():
+        if app.collector.approve_reviewed_document.called:
+            raise ElementNotFoundError()
+        return "전자결재: [a] [b] previous"
+
+    app.collector.get_official_title.side_effect = read_title
+    app.collector.approve_reviewed_document.return_value = True
+
+    with pytest.raises(ElementNotFoundError):
+        app.run()
+
+    app.collector.approve_reviewed_document.assert_called_once()
+    backend.upsert_card_embedding.assert_called_once_with("previous", "Verified Card")
+    assert app.document_processor.get_pending_updates_count() == (0, 0)

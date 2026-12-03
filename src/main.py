@@ -116,7 +116,13 @@ class Main:
             if not outcome:
                 break
 
-            title = self.collector.get_official_title()
+            try:
+                title = self.collector.get_official_title()
+            except RPA_ERRORS as error:
+                # The next document has not queued any learning at this point.
+                logger.warning("Next document title read failed: %s", error)
+                self._flush_all_pending_updates()
+                raise
             processed_count += 1
             stage = self._classify_document(title)
             if stage is None:
@@ -153,7 +159,7 @@ class Main:
             self.collector.handle_document_flow_dialog(state)
             return False
         if isinstance(state, FollowupContinuation):
-            return self._handle_continuation(state.dialog_id)
+            return self._handle_continuation(state)
         if state == DocumentFlowState.CONTINUE:
             return self._handle_continuation()
 
@@ -180,16 +186,16 @@ class Main:
         return False
 
     def _handle_continuation(
-        self, dialog_id: tuple[int, ...] | None = None
+        self, followup: FollowupContinuation | None = None
     ) -> bool | DocumentFlowState | FollowupContinuation:
         """Honor operator input only on the continuation dialog it refers to."""
-        if dialog_id is None and self.auto_continue:
+        if followup is None and self.auto_continue:
             return self.collector.handle_document_flow_dialog(
                 DocumentFlowState.CONTINUE
             )
         prompt = (
             "후속 확인창이 나타났습니다. 다음 문서를 처리하시겠습니까? (y/n)"
-            if dialog_id is not None
+            if followup is not None
             else "다음 문서를 처리하시겠습니까? (y/n)"
         )
         answer = get_timed_text_input(prompt, timeout=TimeoutConfig.USER_SELECTION_WAIT)
@@ -198,7 +204,7 @@ class Main:
             return False
         choice = answer.lower().strip()
         confirm = choice not in ("n", "no", "아니오")
-        if confirm and dialog_id is not None and choice not in ("y", "yes", "예"):
+        if confirm and followup is not None and choice not in ("y", "yes", "예"):
             print_warning("후속 확인창의 응답을 확인하지 못해 중단합니다.")
             return False
         if not confirm:
@@ -207,7 +213,7 @@ class Main:
             DocumentFlowState.CONTINUE,
             False,
             confirm=confirm,
-            expected_dialog_id=dialog_id,
+            followup=followup,
         )
 
     def _handle_document_stage(self, stage: int, title: str) -> bool:

@@ -568,7 +568,7 @@ class OfficialCollector:
         auto_continue: bool = True,
         *,
         confirm: bool = True,
-        expected_dialog_id: tuple[int, ...] | None = None,
+        followup: FollowupContinuation | None = None,
     ) -> bool | DocumentFlowState | FollowupContinuation:
         """Handle a flow dialog or report a verified follow-up for the caller."""
         try:
@@ -578,7 +578,7 @@ class OfficialCollector:
                 self._wait_for_condition,
                 auto_continue,
                 confirm=confirm,
-                expected_dialog_id=expected_dialog_id,
+                followup=followup,
             )
         except RPA_ERRORS as error:
             logger.warning("Document flow dialog unavailable: %s", error)

@@ -504,7 +504,7 @@ def test_review_success_requires_confirmation_and_transition(
     "body, title, expected",
     [
         ("종료하시겠습니까?", "previous", DocumentFlowState.EXIT),
-        ("다음 문서를 처리하겠습니까?", "next", FollowupContinuation((42, 2))),
+        ("다음 문서를 처리하겠습니까?", "next", DocumentFlowState.CONTINUE),
         ("다음 문서를 처리하겠습니까?", "previous", False),
         ("결재를 진행하시겠습니까?", "next", False),
     ],
@@ -527,7 +527,12 @@ def test_transition_handles_only_verified_followup_prompts(body, title, expected
     collector.button_controller = Mock()
     collector.button_controller.click_flow_button.return_value = True
 
-    assert collector.handle_document_flow_dialog(DocumentFlowState.CONTINUE) == expected
+    outcome = collector.handle_document_flow_dialog(DocumentFlowState.CONTINUE)
+    if expected == DocumentFlowState.CONTINUE:
+        assert isinstance(outcome, FollowupContinuation)
+        assert outcome.dialog is second
+    else:
+        assert outcome == expected
     collector.button_controller.click_flow_button.assert_called_once()
 
 
@@ -577,11 +582,14 @@ def test_exit_question_keeps_priority_after_normalizing_complete_body():
     assert handler._read_flow_question(dialog) == DocumentFlowState.EXIT
 
 
-def test_followup_consent_refuses_a_replaced_dialog():
+@pytest.mark.parametrize("replacement_id", [(42, 1), (42, 2)])
+def test_followup_consent_refuses_a_replaced_dialog(replacement_id):
     collector = make_collector()
     collector.dlg = Mock()
     current = collector.dlg.child_window.return_value.wrapper_object.return_value
-    current.element_info.runtime_id = (42, 2)
+    current.element_info.runtime_id = replacement_id
+    retained = Mock()
+    retained.element_info.runtime_id = (42, 1)
     collector.dialog_handler = DialogHandler(collector.dlg, DialogClassifier())
     collector.dialog_handler.get_quick_dialog_text = Mock(
         return_value="다음 문서를 처리하겠습니까?"
@@ -590,8 +598,39 @@ def test_followup_consent_refuses_a_replaced_dialog():
 
     assert (
         collector.handle_document_flow_dialog(
-            DocumentFlowState.CONTINUE, expected_dialog_id=(42, 1)
+            DocumentFlowState.CONTINUE,
+            confirm=False,
+            followup=FollowupContinuation(retained),
         )
         is False
     )
     assert collector.button_controller.mock_calls == []
+
+
+@pytest.mark.parametrize("retained_visible", [True, False])
+def test_followup_consent_only_actuates_the_retained_live_wrapper(retained_visible):
+    collector = make_collector()
+    collector.dlg = Mock()
+    current = collector.dlg.child_window.return_value.wrapper_object.return_value
+    retained = Mock(element_info=current.element_info)
+    retained.is_visible.return_value = retained_visible
+    collector.dialog_handler = DialogHandler(collector.dlg, DialogClassifier())
+    collector.dialog_handler.get_quick_dialog_text = Mock(
+        return_value="다음 문서를 처리하겠습니까?"
+    )
+    collector.button_controller = Mock()
+
+    assert (
+        collector.handle_document_flow_dialog(
+            DocumentFlowState.CONTINUE,
+            confirm=False,
+            followup=FollowupContinuation(retained),
+        )
+        is False
+    )
+    if retained_visible:
+        collector.button_controller.click_flow_button.assert_called_once_with(
+            "cancel", retained
+        )
+    else:
+        collector.button_controller.click_flow_button.assert_not_called()
