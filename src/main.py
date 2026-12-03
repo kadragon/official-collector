@@ -118,18 +118,18 @@ class Main:
 
             try:
                 title = self.collector.get_official_title()
+                processed_count += 1
+                stage = self._classify_document(title)
+                if stage is None:
+                    print_warning("문서 단계를 읽지 못해 처리를 중단합니다")
+                    break
+                if not self._is_current_document(title):
+                    break
             except RPA_ERRORS as error:
                 # The next document has not queued any learning at this point.
-                logger.warning("Next document title read failed: %s", error)
+                logger.warning("Next document read failed before processing: %s", error)
                 self._flush_all_pending_updates()
                 raise
-            processed_count += 1
-            stage = self._classify_document(title)
-            if stage is None:
-                print_warning("문서 단계를 읽지 못해 처리를 중단합니다")
-                break
-            if not self._is_current_document(title):
-                break
 
             successful = self._handle_document_stage(stage, title)
             success_count += int(successful)

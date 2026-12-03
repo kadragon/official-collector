@@ -612,7 +612,10 @@ def test_followup_consent_only_actuates_the_retained_live_wrapper(retained_visib
     collector = make_collector()
     collector.dlg = Mock()
     current = collector.dlg.child_window.return_value.wrapper_object.return_value
-    retained = Mock(element_info=current.element_info)
+    current.element_info = SimpleNamespace(runtime_id=(42, 1), element="same element")
+    retained = Mock(
+        element_info=SimpleNamespace(runtime_id=(42, 1), element="same element")
+    )
     retained.is_visible.return_value = retained_visible
     collector.dialog_handler = DialogHandler(collector.dlg, DialogClassifier())
     collector.dialog_handler.get_quick_dialog_text = Mock(

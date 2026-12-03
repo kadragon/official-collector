@@ -364,7 +364,10 @@ def test_interrupted_final_approval_does_not_flush_unverified_learning(monkeypat
     store.upsert_card_embedding.assert_not_called()
 
 
-def test_missing_next_title_flushes_prior_verified_mappings(monkeypatch):
+@pytest.mark.parametrize("failed_read", ["title", "roles", "title_recheck"])
+def test_next_document_read_failure_flushes_prior_verified_mappings(
+    monkeypatch, failed_read
+):
     from pywinauto.findwindows import ElementNotFoundError
 
     app = main.Main.__new__(main.Main)
@@ -374,7 +377,6 @@ def test_missing_next_title_flushes_prior_verified_mappings(monkeypatch):
         main.DocumentFlowState.CONTINUE
     )
     app.collector.handle_document_flow_dialog.return_value = True
-    app._classify_document = Mock(return_value=3)
     app.task_card_handler = Mock()
     app.task_card_handler.capture.return_value = "Verified Card"
     backend = Mock()
@@ -384,11 +386,25 @@ def test_missing_next_title_flushes_prior_verified_mappings(monkeypatch):
     monkeypatch.setattr(main, "wait_for_document_turnaround", Mock())
     monkeypatch.setattr(main, "clear_screen", Mock())
 
-    def read_title():
-        if app.collector.approve_reviewed_document.called:
-            raise ElementNotFoundError()
-        return "전자결재: [a] [b] previous"
+    next_title_reads = 0
 
+    def read_title():
+        nonlocal next_title_reads
+        if not app.collector.approve_reviewed_document.called:
+            return "전자결재: [a] [b] previous"
+        next_title_reads += 1
+        if failed_read == "title" or (
+            failed_read == "title_recheck" and next_title_reads == 2
+        ):
+            raise ElementNotFoundError()
+        return "전자결재: [a] [b] next"
+
+    def classify_document(_title):
+        if failed_read == "roles" and app.collector.approve_reviewed_document.called:
+            raise ElementNotFoundError()
+        return 3
+
+    app._classify_document = classify_document
     app.collector.get_official_title.side_effect = read_title
     app.collector.approve_reviewed_document.return_value = True
 
