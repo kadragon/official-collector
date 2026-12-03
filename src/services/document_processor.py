@@ -6,12 +6,13 @@
 문서 처리 로직을 중앙화하고 코드 중복을 제거했습니다.
 """
 
-# Trace: backlog.md - Classification safety and learning retries
+# Trace: #135, #145, #148
 
 from typing import List, Tuple, Optional, Any, Union, cast, Callable
 from config import VectorConfig
 from services.supabase_service import SupabaseService
 from services.local_vector_service import LocalVectorService
+from services.document_update_queue import DocumentUpdateQueue, UPDATE_ERRORS
 from ui.console_interface import (
     SelectionResult,
     get_user_choice_from_recommendations,
@@ -27,7 +28,7 @@ logger = setup_logger(__name__)
 console = RichConsole()
 
 
-class DocumentProcessor:
+class DocumentProcessor(DocumentUpdateQueue):
     """
     통합 문서 처리기 클래스
 
@@ -53,7 +54,7 @@ class DocumentProcessor:
             share_name_list: 공람 대상자 목록
             predefined_card_list: 미리 정의된 카드 목록
         """
-        self.supabase_service = supabase_service
+        super().__init__(supabase_service)
         self.approval_name_list = approval_name_list
         self.share_name_list = share_name_list
         self.predefined_card_list = predefined_card_list
@@ -62,10 +63,6 @@ class DocumentProcessor:
 
         # UI 인터페이스
         self.console_interface = ConsoleInterface()
-
-        # 배치 업데이트를 위한 임시 저장소
-        self.pending_reception_updates: list[dict[str, Any]] = []
-        self.pending_card_updates: list[dict[str, Any]] = []
 
     # ============================================================================
     # 접수 문서 처리 (기존 ReceptionService)
@@ -362,12 +359,6 @@ class DocumentProcessor:
         self._queue_card_update(title, selected, embedding)
         return selected
 
-    def discard_card_update(self, title: str) -> None:
-        """Do not learn a card for a document whose completion was unverified."""
-        self.pending_card_updates = [
-            r for r in self.pending_card_updates if r["title"] != title
-        ]
-
     # ============================================================================
     # 공통 유틸리티 메서드
     # ============================================================================
@@ -381,7 +372,7 @@ class DocumentProcessor:
                 "approval_options": len(self.approval_name_list),
                 "share_options": len(self.share_name_list),
             }
-        except Exception as e:
+        except UPDATE_ERRORS as e:
             logger.error("접수 통계 조회 실패: %s", e)
             return {"error": str(e)}
 
@@ -393,7 +384,7 @@ class DocumentProcessor:
                 "total_cards": count,
                 "predefined_options": len(self.predefined_card_list),
             }
-        except Exception as e:
+        except UPDATE_ERRORS as e:
             logger.error("과제 카드 통계 조회 실패: %s", e)
             return {"error": str(e)}
 
@@ -405,192 +396,3 @@ class DocumentProcessor:
         self.share_name_list = share_list
         self.predefined_card_list = card_list
         logger.info("문서 처리기 설정 다시 로드됨")
-
-    def discard_reception_update(self, title: str) -> None:
-        """Do not learn a handler when live approval-line application failed."""
-        processed_title = clean_document_title(title)
-        self.pending_reception_updates = [
-            update
-            for update in self.pending_reception_updates
-            if update["title"] != processed_title
-        ]
-
-    # ============================================================================
-    # 배치 업데이트 메서드들
-    # ============================================================================
-
-    def _queue_reception_update(
-        self,
-        title: str,
-        approval: str,
-        shared: Any,
-        embedding: Optional[List[float]] = None,
-    ) -> None:
-        """접수 문서 업데이트를 큐에 추가 (임베딩 포함)"""
-        self.pending_reception_updates.append(
-            {
-                "title": title,
-                "approval": approval,
-                "shared": shared,
-                "embedding": embedding,
-            }
-        )
-        logger.debug("접수 문서 업데이트 큐에 추가: %s", title)
-
-    def _queue_card_update(
-        self, title: str, card_name: str, embedding: Optional[List[float]] = None
-    ) -> None:
-        """과제 카드 업데이트를 큐에 추가 (임베딩 포함)"""
-        self.pending_card_updates.append(
-            {"title": title, "card_name": card_name, "embedding": embedding}
-        )
-        logger.debug("과제 카드 업데이트 큐에 추가: %s", title)
-
-    @log_execution_time(logger)
-    def flush_pending_updates(self) -> None:
-        """
-        대기 중인 모든 업데이트를 Supabase에 일괄 업로드합니다.
-
-        Upstream deduplication을 수행하여 동일한 title에 대한 중복 업데이트를
-        제거하고 가장 최근 값만 유지합니다.
-        """
-        reception_count_original = len(self.pending_reception_updates)
-        card_count_original = len(self.pending_card_updates)
-
-        if reception_count_original == 0 and card_count_original == 0:
-            logger.debug("대기 중인 업데이트가 없습니다.")
-            return
-
-        logger.info(
-            "배치 업데이트 시작 (deduplication 전) - 접수 문서: %d개, 과제 카드: %d개",
-            reception_count_original,
-            card_count_original,
-        )
-
-        # Deduplication: 동일한 title의 경우 가장 최근 값만 유지
-        deduplicated_receptions = self._deduplicate_updates(
-            self.pending_reception_updates, key="title"
-        )
-        deduplicated_cards = self._deduplicate_updates(
-            self.pending_card_updates, key="title"
-        )
-
-        reception_count = len(deduplicated_receptions)
-        card_count = len(deduplicated_cards)
-
-        if reception_count < reception_count_original:
-            logger.info(
-                "접수 문서 중복 제거: %d개 → %d개 (중복 %d개 제거)",
-                reception_count_original,
-                reception_count,
-                reception_count_original - reception_count,
-            )
-
-        if card_count < card_count_original:
-            logger.info(
-                "과제 카드 중복 제거: %d개 → %d개 (중복 %d개 제거)",
-                card_count_original,
-                card_count,
-                card_count_original - card_count,
-            )
-
-        # 접수 문서 배치 업데이트 (임베딩 재사용)
-        success_count = 0
-        failed_receptions = []
-        for update in deduplicated_receptions:
-            try:
-                # 임베딩이 있으면 재사용, 없으면 기존 메서드 사용
-                if update.get("embedding") is not None:
-                    saved = self.supabase_service.upsert_reception_with_embedding(
-                        update["title"],
-                        update["approval"],
-                        update["shared"],
-                        update["embedding"],
-                    )
-                else:
-                    saved = self.supabase_service.upsert_reception_embedding(
-                        update["title"], update["approval"], update["shared"]
-                    )
-                if saved:
-                    success_count += 1
-                else:
-                    failed_receptions.append(update)
-                    logger.warning(
-                        "Reception memory save rejected: %s", update["title"]
-                    )
-            except Exception as e:
-                failed_receptions.append(update)
-                logger.error(
-                    "접수 문서 배치 업데이트 실패: %s - %s", update["title"], str(e)
-                )
-
-        logger.info(
-            "접수 문서 배치 업데이트 완료: %d/%d", success_count, reception_count
-        )
-
-        # 과제 카드 배치 업데이트 (임베딩 재사용)
-        success_count = 0
-        failed_cards = []
-        for update in deduplicated_cards:
-            try:
-                # 임베딩이 있으면 재사용, 없으면 기존 메서드 사용
-                if update.get("embedding") is not None:
-                    saved = self.supabase_service.upsert_card_with_embedding(
-                        update["title"], update["card_name"], update["embedding"]
-                    )
-                else:
-                    saved = self.supabase_service.upsert_card_embedding(
-                        update["title"], update["card_name"]
-                    )
-                if saved:
-                    success_count += 1
-                else:
-                    failed_cards.append(update)
-                    logger.warning("Card memory save rejected: %s", update["title"])
-            except Exception as e:
-                failed_cards.append(update)
-                logger.error(
-                    "과제 카드 배치 업데이트 실패: %s - %s", update["title"], str(e)
-                )
-
-        logger.info("과제 카드 배치 업데이트 완료: %d/%d", success_count, card_count)
-
-        # Retain only failed latest mappings for the next flush in this process.
-        self.pending_reception_updates = failed_receptions
-        self.pending_card_updates = failed_cards
-
-        logger.info(
-            "Memory flush finished; retained failures: %d receptions, %d cards",
-            len(failed_receptions),
-            len(failed_cards),
-        )
-
-    def _deduplicate_updates(
-        self, updates: list[dict[str, Any]], key: str
-    ) -> list[dict[str, Any]]:
-        """
-        업데이트 리스트를 중복 제거합니다.
-
-        동일한 키 값을 가진 항목이 여러 개 있을 경우, 가장 마지막(최근) 항목만 유지합니다.
-
-        Args:
-            updates: 업데이트 리스트
-            key: 중복 제거에 사용할 키
-
-        Returns:
-            list[dict[str, Any]]: 중복 제거된 업데이트 리스트
-        """
-        seen = {}
-        for idx, update in enumerate(updates):
-            key_value = update.get(key)
-            if key_value:
-                # 동일한 키의 경우 가장 마지막 인덱스 저장 (최신 값 우선)
-                seen[key_value] = idx
-
-        # seen에 있는 인덱스만 유지
-        deduplicated = [updates[idx] for idx in sorted(seen.values())]
-        return deduplicated
-
-    def get_pending_updates_count(self) -> Tuple[int, int]:
-        """대기 중인 업데이트 개수 반환 (접수 문서, 과제 카드)"""
-        return len(self.pending_reception_updates), len(self.pending_card_updates)

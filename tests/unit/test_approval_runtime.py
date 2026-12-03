@@ -10,7 +10,7 @@ from config import TimeoutConfig
 from config import UIConfig
 from services.button_controller import ButtonController
 from services.official_service import OfficialCollector
-from services.dialog_handler import DocumentFlowState
+from services.dialog_handler import DocumentFlowState, FollowupContinuation
 from services.dialog_handler import DialogHandler
 from services.approval_line_handler import ApprovalLineHandler
 from services.window_manager import WindowManager
@@ -322,12 +322,12 @@ def test_next_document_waits_for_loading_before_returning_a_title():
 
     collector.dlg.window_text.side_effect = live_title
     collector.button_controller = Mock()
-    collector.button_controller.click_dialog_button_unified.side_effect = click
-    collector.dialog_handler = Mock()
-    collector.dialog_handler.get_confirm_dialog_text.return_value = (
-        "결재문서를 처리하였습니다. 다음 문서를 처리하겠습니까?"
-    )
+    collector.button_controller.click_flow_button.side_effect = click
     collector.dialog_classifier = DialogClassifier()
+    collector.dialog_handler = DialogHandler(collector.dlg, collector.dialog_classifier)
+    collector.dialog_handler.get_quick_dialog_text = Mock(
+        return_value=("결재문서를 처리하였습니다. 다음 문서를 처리하겠습니까?")
+    )
     collector._wait_for_condition = lambda predicate, **kwargs: any(
         predicate() for _ in range(3)
     )
@@ -341,12 +341,12 @@ def test_next_document_timeout_stops_before_reusing_previous_title():
     collector.dlg.window_text.return_value = "전자결재: previous"
     collector.dlg.child_window.return_value.exists.return_value = True
     collector.button_controller = Mock()
-    collector.button_controller.click_dialog_button_unified.return_value = True
-    collector.dialog_handler = Mock()
-    collector.dialog_handler.get_confirm_dialog_text.return_value = (
-        "다음 문서를 처리하겠습니까?"
-    )
+    collector.button_controller.click_flow_button.return_value = True
     collector.dialog_classifier = DialogClassifier()
+    collector.dialog_handler = DialogHandler(collector.dlg, collector.dialog_classifier)
+    collector.dialog_handler.get_quick_dialog_text = Mock(
+        return_value=("다음 문서를 처리하겠습니까?")
+    )
     assert not collector.handle_document_flow_dialog(DocumentFlowState.CONTINUE)
 
 
@@ -355,8 +355,9 @@ def test_initial_document_without_flow_prompt_needs_no_transition():
     collector.dlg = Mock()
     collector.dlg.child_window.return_value.exists.return_value = False
     collector.button_controller = Mock()
+    collector.dialog_handler = DialogHandler(collector.dlg, DialogClassifier())
     assert collector.handle_document_flow_dialog(DocumentFlowState.CONTINUE)
-    collector.button_controller.click_dialog_button_unified.assert_not_called()
+    collector.button_controller.click_flow_button.assert_not_called()
 
 
 def test_continuation_does_not_confirm_an_unreviewed_approval_prompt():
@@ -364,13 +365,13 @@ def test_continuation_does_not_confirm_an_unreviewed_approval_prompt():
     collector.dlg = Mock()
     collector.dlg.child_window.return_value.exists.return_value = True
     collector.button_controller = Mock()
-    collector.dialog_handler = Mock()
-    collector.dialog_handler.get_confirm_dialog_text.return_value = (
-        "결재를 진행하시겠습니까?"
-    )
     collector.dialog_classifier = DialogClassifier()
+    collector.dialog_handler = DialogHandler(collector.dlg, collector.dialog_classifier)
+    collector.dialog_handler.get_quick_dialog_text = Mock(
+        return_value=("결재를 진행하시겠습니까?")
+    )
     assert not collector.handle_document_flow_dialog(DocumentFlowState.CONTINUE)
-    collector.button_controller.click_dialog_button_unified.assert_not_called()
+    collector.button_controller.click_flow_button.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -389,7 +390,10 @@ def test_next_document_readiness_rejects_partial_load(title, enabled, expected):
     collector.dlg.is_enabled.return_value = enabled
     dialog = Mock()
     dialog.exists.return_value = False
-    assert collector._next_document_ready(dialog, "전자결재: previous") == expected
+    handler = DialogHandler(collector.dlg, DialogClassifier())
+    assert (
+        handler._next_document_outcome(dialog, Mock(), "전자결재: previous") == expected
+    )
 
 
 def test_review_click_leaves_confirmation_to_operator():
@@ -494,3 +498,142 @@ def test_review_success_requires_confirmation_and_transition(
     collector.dialog_handler.get_confirm_dialog_text.return_value = result
     assert collector.approve_reviewed_document("전자결재: budget") == expected
     collector.button_controller.click_approval_button.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "body, title, expected",
+    [
+        ("종료하시겠습니까?", "previous", DocumentFlowState.EXIT),
+        ("다음 문서를 처리하겠습니까?", "next", DocumentFlowState.CONTINUE),
+        ("다음 문서를 처리하겠습니까?", "previous", False),
+        ("결재를 진행하시겠습니까?", "next", False),
+    ],
+)
+def test_transition_handles_only_verified_followup_prompts(body, title, expected):
+    collector = make_collector()
+    collector.dlg = Mock()
+    dialog = collector.dlg.child_window.return_value
+    dialog.exists.return_value = True
+    first, second = Mock(), Mock()
+    first.element_info.runtime_id = (42, 1)
+    second.element_info.runtime_id = (42, 2)
+    dialog.wrapper_object.side_effect = [first, second]
+    collector.dlg.window_text.side_effect = ["previous", title]
+    collector.dialog_classifier = DialogClassifier()
+    collector.dialog_handler = DialogHandler(collector.dlg, collector.dialog_classifier)
+    collector.dialog_handler.get_quick_dialog_text = Mock(
+        side_effect=["다음 문서를 처리하겠습니까?", body]
+    )
+    collector.button_controller = Mock()
+    collector.button_controller.click_flow_button.return_value = True
+
+    outcome = collector.handle_document_flow_dialog(DocumentFlowState.CONTINUE)
+    if expected == DocumentFlowState.CONTINUE:
+        assert isinstance(outcome, FollowupContinuation)
+        assert outcome.dialog is second
+    else:
+        assert outcome == expected
+    collector.button_controller.click_flow_button.assert_called_once()
+
+
+def test_missing_approval_button_raises_lookup_error():
+    from pywinauto.findwindows import ElementNotFoundError
+
+    main_window = Mock()
+    main_window.child_window.return_value.exists.return_value = False
+    with pytest.raises(ElementNotFoundError):
+        ButtonController(main_window).click_approval_button()
+
+
+def test_flow_confirmation_uses_only_the_retained_wrapper():
+    main_window = Mock()
+    dialog = Mock()
+    button = Mock()
+    button.window_text.return_value = "예(Y)"
+    dialog.descendants.return_value = [button]
+
+    assert ButtonController(main_window).click_flow_button("confirm", dialog)
+    button.click.assert_called_once_with()
+    main_window.child_window.assert_not_called()
+
+
+def test_continuation_decline_cannot_cancel_an_approval_prompt():
+    collector = make_collector()
+    collector.dlg = Mock()
+    collector.dialog_handler = DialogHandler(collector.dlg, DialogClassifier())
+    collector.dialog_handler.get_quick_dialog_text = Mock(
+        return_value="결재를 진행하시겠습니까?"
+    )
+    collector.button_controller = Mock()
+    assert not collector.handle_document_flow_dialog(
+        DocumentFlowState.CONTINUE, auto_continue=False, confirm=False
+    )
+    assert collector.button_controller.mock_calls == []
+
+
+def test_exit_question_keeps_priority_after_normalizing_complete_body():
+    dialog = Mock()
+    collector = make_collector()
+    collector.dlg = Mock()
+    handler = DialogHandler(collector.dlg, DialogClassifier())
+    handler.get_quick_dialog_text = Mock(
+        return_value="결재문서가 완료되었습니다.\n\n종료하시겠습니까?"
+    )
+    assert handler._read_flow_question(dialog) == DocumentFlowState.EXIT
+
+
+@pytest.mark.parametrize("replacement_id", [(42, 1), (42, 2)])
+def test_followup_consent_refuses_a_replaced_dialog(replacement_id):
+    collector = make_collector()
+    collector.dlg = Mock()
+    current = collector.dlg.child_window.return_value.wrapper_object.return_value
+    current.element_info.runtime_id = replacement_id
+    retained = Mock()
+    retained.element_info.runtime_id = (42, 1)
+    collector.dialog_handler = DialogHandler(collector.dlg, DialogClassifier())
+    collector.dialog_handler.get_quick_dialog_text = Mock(
+        return_value="다음 문서를 처리하겠습니까?"
+    )
+    collector.button_controller = Mock()
+
+    assert (
+        collector.handle_document_flow_dialog(
+            DocumentFlowState.CONTINUE,
+            confirm=False,
+            followup=FollowupContinuation(retained),
+        )
+        is False
+    )
+    assert collector.button_controller.mock_calls == []
+
+
+@pytest.mark.parametrize("retained_visible", [True, False])
+def test_followup_consent_only_actuates_the_retained_live_wrapper(retained_visible):
+    collector = make_collector()
+    collector.dlg = Mock()
+    current = collector.dlg.child_window.return_value.wrapper_object.return_value
+    current.element_info = SimpleNamespace(runtime_id=(42, 1), element="same element")
+    retained = Mock(
+        element_info=SimpleNamespace(runtime_id=(42, 1), element="same element")
+    )
+    retained.is_visible.return_value = retained_visible
+    collector.dialog_handler = DialogHandler(collector.dlg, DialogClassifier())
+    collector.dialog_handler.get_quick_dialog_text = Mock(
+        return_value="다음 문서를 처리하겠습니까?"
+    )
+    collector.button_controller = Mock()
+
+    assert (
+        collector.handle_document_flow_dialog(
+            DocumentFlowState.CONTINUE,
+            confirm=False,
+            followup=FollowupContinuation(retained),
+        )
+        is False
+    )
+    if retained_visible:
+        collector.button_controller.click_flow_button.assert_called_once_with(
+            "cancel", retained
+        )
+    else:
+        collector.button_controller.click_flow_button.assert_not_called()

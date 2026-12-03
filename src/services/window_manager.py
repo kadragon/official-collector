@@ -3,8 +3,7 @@ Window connection and management module for official document automation.
 Handles window detection, connection, and state management.
 """
 
-# Trace: backlog.md - Avoid toolbar combo expansion during approval lookup
-import time
+# Trace: #145
 from typing import Any
 import win32gui
 from pywinauto import findwindows
@@ -13,6 +12,7 @@ from pywinauto.findwindows import ElementNotFoundError
 
 from config import UIConfig, TimeoutConfig
 from utils.error_handler import setup_logger, handle_connection_error
+from utils.rpa_errors import RPA_ERRORS
 from utils.performance_logger import log_execution_time
 
 logger = setup_logger(__name__)
@@ -61,13 +61,9 @@ class WindowManager:
                         title = win32gui.GetWindowText(hwnd)
                         if title and ("접수" in title or "전자결재" in title):
                             logger.info("발견된 관련 창: '%s'", title)
-                    except (OSError, RuntimeError) as e:
+                    except RPA_ERRORS as e:
                         logger.debug("창 제목 조회 실패 (hwnd: %s): %s", hwnd, e)
-                    except Exception as e:
-                        logger.warning(
-                            "창 제목 조회 중 예상치 못한 오류 (hwnd: %s): %s", hwnd, e
-                        )
-            except Exception as e:
+            except RPA_ERRORS as e:
                 logger.warning("창 목록 조회 중 오류: %s", e)
 
         for title_pattern, display_name in window_titles:
@@ -121,10 +117,11 @@ class WindowManager:
                 raise PyWinAutoTimeoutError(f"창 '{title}'을(를) 찾을 수 없습니다.")
             window.wait("visible", timeout=timeout)
             return window
-        except Exception:
+        except RPA_ERRORS as error:
+            logger.debug("Window wait failed for %s: %s", title, error)
             raise PyWinAutoTimeoutError(
                 f"창 '{title}'을(를) {timeout}초 내에 찾을 수 없습니다."
-            )
+            ) from error
 
     @log_execution_time(logger)
     def ensure_payment_info_window(self) -> bool:
@@ -165,13 +162,13 @@ class WindowManager:
                 except (ElementNotFoundError, PyWinAutoTimeoutError) as e:
                     logger.debug("'%s' 버튼 클릭 실패: %s", button_name, e)
                     continue
-                except Exception as e:
+                except RPA_ERRORS as e:
                     logger.warning(
                         "'%s' 버튼 클릭 중 예상치 못한 오류: %s", button_name, e
                     )
                     continue
             logger.error("결재정보 버튼을 찾을 수 없거나 클릭할 수 없습니다.")
             return False
-        except Exception as e:
+        except RPA_ERRORS as e:
             logger.error("결재정보 창 확인 중 오류 발생: %s", e)
             return False

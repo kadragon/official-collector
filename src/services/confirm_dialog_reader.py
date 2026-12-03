@@ -1,11 +1,10 @@
 """Confirmation-window discovery and text extraction, independent of workflows."""
 
-# Trace: backlog.md - Task-card selection and confirmation fast pass
+# Trace: #145
 
 import io
 import sys
 import time
-import _ctypes
 from typing import Any, Callable
 
 from pywinauto import Desktop
@@ -14,6 +13,7 @@ from pywinauto.uia_defines import NoPatternInterfaceError
 
 from config import TimeoutConfig, UIConfig
 from utils.error_handler import setup_logger
+from utils.rpa_errors import COMError, RPA_ERRORS
 from utils.wait_helpers import wait_for_poll_interval
 
 logger = setup_logger(__name__)
@@ -40,7 +40,7 @@ class ConfirmDialogReader:
             if dialog.exists():
                 logger.debug("즉시 확인 대화상자 발견")
                 return dialog
-        except Exception as e:
+        except RPA_ERRORS as e:
             logger.debug("즉시 확인 실패: %s", e)
 
         # 방법 2: 짧은 대기시간으로 재시도
@@ -55,7 +55,7 @@ class ConfirmDialogReader:
                 dialog = self.dlg.child_window(title="확인", control_type="Window")
                 logger.debug("짧은 대기 후 확인 대화상자 발견")
                 return dialog
-        except Exception as e:
+        except RPA_ERRORS as e:
             logger.debug("짧은 대기 방법 실패: %s", e)
 
         # 방법 3: Desktop에서 매우 짧게 찾기 (백업)
@@ -65,7 +65,7 @@ class ConfirmDialogReader:
             if desktop_dialog.exists():
                 logger.debug("Desktop에서 즉시 확인 대화상자 발견")
                 return desktop_dialog
-        except Exception as e:
+        except RPA_ERRORS as e:
             logger.debug("Desktop 즉시 확인 실패: %s", e)
 
         logger.debug("초고속 방법으로 확인 대화상자를 찾지 못함")
@@ -90,7 +90,7 @@ class ConfirmDialogReader:
             try:
                 if condition():
                     return True
-            except Exception as e:
+            except RPA_ERRORS as e:
                 logger.debug("조건 확인 중 오류: %s", e)
             wait_for_poll_interval(interval)
         return False
@@ -115,10 +115,10 @@ class ConfirmDialogReader:
                         text = control.window_text().strip()
                         if text:  # 빈 텍스트 제외
                             static_texts.append(text)
-                    except Exception as exc:
+                    except RPA_ERRORS as exc:
                         logger.debug("Static control text read failed: %s", exc)
                         continue
-            except Exception as e:
+            except RPA_ERRORS as e:
                 logger.debug("Static 컨트롤 수집 실패: %s", e)
 
             # 전체 대화상자 텍스트도 시도
@@ -126,7 +126,7 @@ class ConfirmDialogReader:
                 full_text = confirm_dialog.window_text()
                 if full_text:
                     static_texts.append(full_text)
-            except Exception as exc:
+            except RPA_ERRORS as exc:
                 logger.debug("Confirm dialog full text read failed: %s", exc)
 
             # 수집된 모든 텍스트 로그 출력
@@ -134,7 +134,7 @@ class ConfirmDialogReader:
             logger.debug("대화상자 텍스트 내용: %s", static_texts)
             return combined_text
 
-        except Exception as e:
+        except RPA_ERRORS as e:
             logger.warning("대화상자 내용 분석 실패: %s", e)
             return ""
 
@@ -160,7 +160,7 @@ class ConfirmDialogReader:
             AttributeError,
             RuntimeError,
             OSError,
-            _ctypes.COMError,
+            COMError,
             IndexError,
             ValueError,
             NoPatternInterfaceError,
@@ -192,12 +192,8 @@ class ConfirmDialogReader:
                         control_text = control.window_text()
                         if control_text and control_text not in all_text:
                             all_text += " " + control_text
-                except (ElementNotFoundError, AttributeError, RuntimeError) as e:
+                except RPA_ERRORS as e:
                     logger.debug("Static 컨트롤에서 텍스트 수집 실패: %s", e)
-                except Exception as e:
-                    logger.warning(
-                        "Static 컨트롤 텍스트 수집 중 예상치 못한 오류: %s", e
-                    )
                 # Edit 컨트롤에서도 텍스트 수집 시도
                 try:
                     edit_controls = confirm_window.children(control_type="Edit")
@@ -205,14 +201,12 @@ class ConfirmDialogReader:
                         control_text = control.window_text()
                         if control_text and control_text not in all_text:
                             all_text += " " + control_text
-                except (ElementNotFoundError, AttributeError, RuntimeError) as e:
+                except RPA_ERRORS as e:
                     logger.debug("Edit 컨트롤에서 텍스트 수집 실패: %s", e)
-                except Exception as e:
-                    logger.warning("Edit 컨트롤 텍스트 수집 중 예상치 못한 오류: %s", e)
                 logger.debug("대화상자에서 수집된 전체 텍스트: '%s'", all_text)
                 return all_text
             return ""
-        except Exception as e:
+        except RPA_ERRORS as e:
             logger.debug("확인 대화상자 텍스트 가져오기 실패: %s", e)
             return ""
 
@@ -244,16 +238,11 @@ class ConfirmDialogReader:
                             and text not in all_texts
                         ):
                             all_texts.append(text.strip())
-                    except (ElementNotFoundError, AttributeError, RuntimeError) as e:
+                    except RPA_ERRORS as e:
                         logger.debug("자식 컨트롤 텍스트 읽기 실패: %s", e)
                         continue
-                    except Exception as e:
-                        logger.warning("자식 컨트롤 처리 중 예상치 못한 오류: %s", e)
-                        continue
-            except (ElementNotFoundError, AttributeError, RuntimeError) as e:
+            except RPA_ERRORS as e:
                 logger.debug("자식 컨트롤 목록 조회 실패: %s", e)
-            except Exception as e:
-                logger.warning("자식 컨트롤 순회 중 예상치 못한 오류: %s", e)
             # Print control identifiers for debugging (only if no text found)
             if not all_texts:
                 try:
@@ -268,13 +257,11 @@ class ConfirmDialogReader:
                         logger.debug("컨트롤 정보: %s", control_info[:500])
                     finally:
                         sys.stdout = old_stdout
-                except (ElementNotFoundError, AttributeError, RuntimeError) as e:
+                except RPA_ERRORS as e:
                     logger.debug("컨트롤 구조 분석 실패: %s", e)
-                except Exception as e:
-                    logger.warning("컨트롤 구조 분석 중 예상치 못한 오류: %s", e)
             result = " ".join(all_texts)
             logger.debug("상세 텍스트 수집 결과: '%s'", result)
             return result
-        except Exception as e:
+        except RPA_ERRORS as e:
             logger.debug("상세 대화상자 텍스트 가져오기 실패: %s", e)
             return ""

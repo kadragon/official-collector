@@ -1,4 +1,4 @@
-# Trace: backlog.md - Task-card selection and confirmation fast pass
+# Trace: #140
 """
 Configuration module for the official document automation system.
 """
@@ -153,10 +153,9 @@ class UIConfig:
     CONFIRM_BUTTON = "확인"
     RECEPTION_CONFIRM_MESSAGE = "문서를 접수하시겠습니까?"
     CIRCULATION_COMPLETION_MESSAGE = "공람지정을 완료하였습니다."
-    DOCUMENT_FLOW_QUESTIONS = (
-        "다음 문서를 처리하겠습니까?",
-        "종료하시겠습니까?",
-    )
+    DOCUMENT_CONTINUE_QUESTION = "다음 문서를 처리하겠습니까?"
+    DOCUMENT_EXIT_QUESTION = "종료하시겠습니까?"
+    DOCUMENT_FLOW_QUESTIONS = (DOCUMENT_CONTINUE_QUESTION, DOCUMENT_EXIT_QUESTION)
     # Known body clauses from existing readers and the verified next-document prompt.
     DOCUMENT_COMPLETION_MESSAGES = (
         "결재문서가 완료되었습니다.",

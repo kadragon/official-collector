@@ -1,4 +1,4 @@
-# Trace: backlog.md - Task-card selection and confirmation fast pass
+# Trace: #140
 """Characterize dialog readers at the existing public handler boundary."""
 
 from unittest.mock import Mock
@@ -12,6 +12,9 @@ from services.dialog_handler import DialogHandler, DocumentFlowState
 def make_handler():
     window = Mock()
     window.exists.return_value = True
+    window.wrapper_object.return_value = window
+    window.window_text.return_value = "확인"
+    window.descendants.return_value = []
     dlg = Mock()
     dlg.child_window.return_value = window
     return DialogHandler(dlg, DialogClassifier()), window

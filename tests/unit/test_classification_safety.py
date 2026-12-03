@@ -152,13 +152,19 @@ def test_flush_reports_success_only_when_no_failed_mappings_remain(
 ):
     app = main.Main.__new__(main.Main)
     app.document_processor = Mock()
-    app.document_processor.get_pending_updates_count.side_effect = [(1, 1), remaining]
+    app.document_processor.get_pending_updates_count.side_effect = [
+        (1, 1),
+        remaining,
+        remaining,
+    ]
     success = Mock()
     warning = Mock()
     monkeypatch.setattr(main, "print_success", success)
     monkeypatch.setattr(main, "print_warning", warning)
     app._flush_all_pending_updates()
-    app.document_processor.flush_pending_updates.assert_called_once_with()
+    assert app.document_processor.flush_pending_updates.call_count == (
+        2 if any(remaining) else 1
+    )
     assert success.call_count == (0 if any(remaining) else 1)
     assert warning.call_count == (1 if any(remaining) else 0)
 
@@ -217,3 +223,194 @@ def test_reception_circulation_completion_is_not_a_final_result():
     handler.dlg.child_window.return_value.exists.return_value = True
     handler.get_quick_dialog_text = Mock(return_value="공람지정을 완료하였습니다.")
     assert not handler.handle_reception_result(lambda predicate, **kwargs: predicate())
+
+
+def test_final_flush_retries_only_retained_mappings(monkeypatch):
+    store = Mock()
+    store.upsert_reception_embedding.side_effect = [False, True]
+    processor = DocumentProcessor(store, [], [], [])
+    processor._queue_reception_update("retry", "Handler", None)
+    processor._queue_card_update("saved", "Card")
+    app = main.Main.__new__(main.Main)
+    app.document_processor = processor
+    monkeypatch.setattr(main, "print_info", Mock())
+
+    app._flush_all_pending_updates()
+
+    assert processor.get_pending_updates_count() == (0, 0)
+    assert store.upsert_reception_embedding.call_count == 2
+    store.upsert_card_embedding.assert_called_once_with("saved", "Card")
+
+
+def test_unknown_stage_stops_without_task_card_processing(monkeypatch):
+    app = main.Main.__new__(main.Main)
+    app.auto_continue = True
+    app.collector = Mock()
+    app.collector.check_document_flow_state.return_value = (
+        main.DocumentFlowState.CONTINUE
+    )
+    app.collector.handle_document_flow_dialog.return_value = True
+    app.collector.get_official_title.return_value = "전자결재: unknown stage"
+    app.document_processor = Mock()
+    app.document_processor.get_pending_updates_count.return_value = (0, 0)
+    app._classify_document = Mock(side_effect=[5, None])
+    monkeypatch.setattr(main, "clear_screen", Mock())
+    monkeypatch.setattr(main, "wait_for_document_turnaround", Mock())
+
+    app.run()
+
+    app.document_processor.process_task_card_matching.assert_not_called()
+    app._classify_document.assert_called_once()
+
+
+def test_main_handles_exit_followup_before_reading_document(monkeypatch):
+    app = main.Main.__new__(main.Main)
+    app.auto_continue = True
+    app.collector = Mock()
+    app.collector.check_document_flow_state.return_value = (
+        main.DocumentFlowState.CONTINUE
+    )
+    app.collector.handle_document_flow_dialog.side_effect = [
+        main.DocumentFlowState.EXIT,
+        False,
+    ]
+    app.document_processor = Mock()
+    app.document_processor.get_pending_updates_count.return_value = (0, 0)
+    monkeypatch.setattr(main, "clear_screen", Mock())
+    summary = Mock()
+    monkeypatch.setattr(main, "print_final_result", summary)
+
+    app.run()
+
+    app.collector.get_official_title.assert_not_called()
+    app.collector.handle_document_flow_dialog.assert_called_with(
+        main.DocumentFlowState.EXIT
+    )
+    summary.assert_called_once_with(0, 0)
+
+
+@pytest.mark.parametrize("answer", [None, "", "   "])
+def test_interactive_continuation_without_answer_leaves_dialog_untouched(
+    monkeypatch, answer
+):
+    app = main.Main.__new__(main.Main)
+    app.auto_continue = False
+    app.collector = Mock()
+    monkeypatch.setattr(main, "get_timed_text_input", lambda *args, **kwargs: answer)
+
+    assert app._handle_flow_state(main.DocumentFlowState.CONTINUE) is False
+    assert app.collector.mock_calls == []
+
+
+def test_run_attempts_pending_learning_even_if_flow_read_raises(monkeypatch):
+    app = main.Main.__new__(main.Main)
+    app.auto_continue = True
+    app.collector = Mock()
+    app.collector.check_document_flow_state.side_effect = ValueError(
+        "window unavailable"
+    )
+    app._flush_all_pending_updates = Mock()
+    monkeypatch.setattr(main, "clear_screen", Mock())
+
+    with pytest.raises(ValueError, match="window unavailable"):
+        app.run()
+
+    app._flush_all_pending_updates.assert_called_once_with()
+
+
+def test_automatic_mode_requests_consent_to_a_second_continuation(monkeypatch):
+    app = main.Main.__new__(main.Main)
+    app.auto_continue = True
+    app.collector = Mock()
+    app.collector.check_document_flow_state.return_value = (
+        main.DocumentFlowState.CONTINUE
+    )
+    app.collector.handle_document_flow_dialog.return_value = main.FollowupContinuation(
+        Mock()
+    )
+    app._flush_all_pending_updates = Mock()
+    monkeypatch.setattr(main, "clear_screen", Mock())
+    read = Mock(return_value=None)
+    monkeypatch.setattr(main, "get_timed_text_input", read)
+
+    app.run()
+
+    read.assert_called_once()
+    app.collector.handle_document_flow_dialog.assert_called_once()
+    app.collector.get_official_title.assert_not_called()
+
+
+def test_interrupted_final_approval_does_not_flush_unverified_learning(monkeypatch):
+    app = main.Main.__new__(main.Main)
+    app.auto_continue = True
+    app.collector = Mock()
+    app.collector.check_document_flow_state.return_value = (
+        main.DocumentFlowState.CONTINUE
+    )
+    app.collector.handle_document_flow_dialog.return_value = True
+    app.collector.get_official_title.return_value = "전자결재: pending"
+    app.collector.approve_reviewed_document.side_effect = KeyboardInterrupt
+    app._classify_document = Mock(return_value=3)
+    app.task_card_handler = Mock()
+    app.task_card_handler.capture.return_value = "New Card"
+    store = Mock()
+    store.retrieve_card_by_title.return_value = "Suggested Card"
+    app.document_processor = DocumentProcessor(store, [], [], [])
+    monkeypatch.setattr(main, "clear_screen", Mock())
+
+    with pytest.raises(KeyboardInterrupt):
+        app.run()
+
+    store.upsert_card_embedding.assert_not_called()
+
+
+@pytest.mark.parametrize("failed_read", ["title", "roles", "title_recheck"])
+def test_next_document_read_failure_flushes_prior_verified_mappings(
+    monkeypatch, failed_read
+):
+    from pywinauto.findwindows import ElementNotFoundError
+
+    app = main.Main.__new__(main.Main)
+    app.auto_continue = True
+    app.collector = Mock()
+    app.collector.check_document_flow_state.return_value = (
+        main.DocumentFlowState.CONTINUE
+    )
+    app.collector.handle_document_flow_dialog.return_value = True
+    app.task_card_handler = Mock()
+    app.task_card_handler.capture.return_value = "Verified Card"
+    backend = Mock()
+    backend.retrieve_card_by_title.return_value = "Suggested Card"
+    backend.upsert_card_embedding.return_value = True
+    app.document_processor = DocumentProcessor(backend, [], [], [])
+    monkeypatch.setattr(main, "wait_for_document_turnaround", Mock())
+    monkeypatch.setattr(main, "clear_screen", Mock())
+
+    next_title_reads = 0
+
+    def read_title():
+        nonlocal next_title_reads
+        if not app.collector.approve_reviewed_document.called:
+            return "전자결재: [a] [b] previous"
+        next_title_reads += 1
+        if failed_read == "title" or (
+            failed_read == "title_recheck" and next_title_reads == 2
+        ):
+            raise ElementNotFoundError()
+        return "전자결재: [a] [b] next"
+
+    def classify_document(_title):
+        if failed_read == "roles" and app.collector.approve_reviewed_document.called:
+            raise ElementNotFoundError()
+        return 3
+
+    app._classify_document = classify_document
+    app.collector.get_official_title.side_effect = read_title
+    app.collector.approve_reviewed_document.return_value = True
+
+    with pytest.raises(ElementNotFoundError):
+        app.run()
+
+    app.collector.approve_reviewed_document.assert_called_once()
+    backend.upsert_card_embedding.assert_called_once_with("previous", "Verified Card")
+    assert app.document_processor.get_pending_updates_count() == (0, 0)
