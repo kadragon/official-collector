@@ -1,11 +1,15 @@
 """공문 자동 분류 및 처리를 위한 메인 모듈."""
 
-# Trace: backlog.md - Task-card selection and confirmation fast pass
+# Trace: #140, #141, #144, #145, #148
 
 import itertools
+import sqlite3
 import sys
 from typing import List, Union, Optional, cast
 from rich import traceback
+from httpx import HTTPError
+from postgrest.exceptions import APIError
+from supabase import SupabaseException
 
 # Enable rich tracebacks globally for better error display
 traceback.install(show_locals=True, width=120, theme="monokai")
@@ -95,131 +99,109 @@ class Main:
         )
 
     def run(self) -> None:
-        """메인 로직"""
+        """Process verified documents until the workflow stops."""
         clear_screen()
         draw_header("공문 자동 분류 시스템")
         print_info("문서 처리를 시작합니다...")
 
-        processed_count = 0
-        success_count = 0
-
+        processed_count = success_count = 0
+        flow_state = self.collector.check_document_flow_state()
         while True:
-            flow_state = self.collector.check_document_flow_state()
-
-            if flow_state == DocumentFlowState.EXIT:
-                print_info("문서 처리를 종료합니다.")
-                self.collector.handle_document_flow_dialog(flow_state)
-                # 종료 전 대기 중인 업데이트 모두 처리
-                self._flush_all_pending_updates()
+            outcome = self._handle_flow_state(flow_state)
+            if isinstance(outcome, DocumentFlowState):
+                flow_state = outcome
+                continue
+            if not outcome:
                 break
-            elif flow_state == DocumentFlowState.CONTINUE:
-                if not self.auto_continue:
-                    activate_cmd_window()
-                    user_choice = (
-                        input("\n다음 문서를 처리하시겠습니까? (y/n): ").lower().strip()
-                    )
-                    if user_choice in ["n", "no", "아니오"]:
-                        print_info("사용자 요청으로 문서 처리를 종료합니다.")
-                        # 대화상자에서 취소 버튼 클릭
-                        self.collector.handle_cancel_dialog()
-                        # 종료 전 대기 중인 업데이트 모두 처리
-                        self._flush_all_pending_updates()
-                        break
-
-                if not self.collector.handle_document_flow_dialog(
-                    flow_state, self.auto_continue
-                ):
-                    # 종료 전 대기 중인 업데이트 모두 처리
-                    self._flush_all_pending_updates()
-                    break
-            elif flow_state == DocumentFlowState.UNKNOWN:
-                print_warning("알 수 없는 대화상자가 나타났습니다.")
-
-                if not self.auto_continue:
-                    # 사용자에게 선택권 제공
-                    activate_cmd_window()
-                    user_choice = (
-                        input("계속 처리하시겠습니까? (y: 계속, n: 종료): ")
-                        .lower()
-                        .strip()
-                    )
-                    if user_choice in ["y", "yes", "예"]:
-                        print_info("사용자 선택: 다음 문서 처리 계속")
-                        self.collector.handle_confirm_dialog()
-                        continue
-                    else:
-                        print_info("사용자 선택: 처리 종료")
-                        self.collector.handle_cancel_dialog()
-                        # 종료 전 대기 중인 업데이트 모두 처리
-                        self._flush_all_pending_updates()
-                        break
-                else:
-                    # 자동 모드에서는 안전하게 종료
-                    print_warning(
-                        "자동 모드에서 알 수 없는 대화상자 - 안전하게 처리를 중단합니다."
-                    )
-                    self.collector.handle_document_flow_dialog(flow_state)
-                    # 종료 전 대기 중인 업데이트 모두 처리
-                    self._flush_all_pending_updates()
-                    break
 
             title = self.collector.get_official_title()
             processed_count += 1
-
             stage = self._classify_document(title)
             if stage is None:
                 print_warning("문서 단계를 읽지 못해 처리를 중단합니다")
-                self._flush_all_pending_updates()
                 break
-
             if not self._is_current_document(title):
-                self._flush_all_pending_updates()
                 break
 
-            if stage == 1:
-                if self._handle_reception_document(title):
-                    success_count += 1
-                    wait_for_document_turnaround()
-                    clear_screen()
-                else:
-                    print_warning("접수 완료를 확인하지 못해 처리를 중단합니다")
-                    self._flush_all_pending_updates()
-                    break
-            elif stage == 2:
-                if self._handle_assigned_document(title):
-                    success_count += 1
-                # Stage-3 completion markers remain unverified. Do not reclassify
-                # the same document after merely adding a superior's row.
-                self._flush_all_pending_updates()
+            successful = self._handle_document_stage(stage, title)
+            success_count += int(successful)
+            if not successful or stage == 2:
                 break
-            elif stage == 4:
-                if self._handle_review_document(title):
-                    success_count += 1
-                    wait_for_document_turnaround()
-                    clear_screen()
-                else:
-                    self._flush_all_pending_updates()
-                    break
-            else:
-                # 전자결재 문서 처리
-                processed_title = extract_title_from_approval(title)
-                print_document_info(processed_title, "전자결재 문서")
-                logger.info("전자결재 문서 처리 시작: %s", processed_title)
+            wait_for_document_turnaround()
+            clear_screen()
+            flow_state = self.collector.check_document_flow_state()
 
-                success = self._process_approval_document(processed_title, title)
-                if success:
-                    success_count += 1
-                    print_info("문서 분류가 완료되었습니다. 다음 문서를 준비합니다...")
-                else:
-                    print_warning("완결을 확인하지 못해 처리를 중단합니다")
-                    self._flush_all_pending_updates()
-                    break
-
-                # 문서 처리 완료 후 잠시 대기하고 화면 정리
-                wait_for_document_turnaround()
-                clear_screen()
-
+        self._flush_all_pending_updates()
         print_final_result(success_count, processed_count)
+
+    def _handle_flow_state(self, state: DocumentFlowState) -> bool | DocumentFlowState:
+        """Resolve a flow prompt before reading the current document."""
+        if state == DocumentFlowState.EXIT:
+            print_info("문서 처리를 종료합니다.")
+            self.collector.handle_document_flow_dialog(state)
+            return False
+        if state == DocumentFlowState.CONTINUE:
+            if not self.auto_continue:
+                answer = get_timed_text_input(
+                    "다음 문서를 처리하시겠습니까? (y/n)",
+                    timeout=TimeoutConfig.USER_SELECTION_WAIT,
+                )
+                if answer is None or answer.lower().strip() in ("n", "no", "아니오"):
+                    print_info("문서 처리를 종료합니다.")
+                    self.collector.handle_cancel_dialog()
+                    return False
+            return self.collector.handle_document_flow_dialog(state, self.auto_continue)
+
+        print_warning("알 수 없는 대화상자가 나타났습니다.")
+        if self.auto_continue:
+            print_warning(
+                "자동 모드에서 알 수 없는 대화상자 - 안전하게 처리를 중단합니다."
+            )
+            return False
+        answer = get_timed_text_input(
+            "계속 처리하시겠습니까? (y: 계속, n: 종료)",
+            timeout=TimeoutConfig.USER_SELECTION_WAIT,
+        )
+        if answer and answer.lower().strip() in ("y", "yes", "예"):
+            print_info("사용자 선택: 다음 문서 처리 계속")
+            return (
+                self.collector.check_document_flow_state()
+                if self.collector.handle_confirm_dialog()
+                else False
+            )
+        print_info("사용자 선택: 처리 종료")
+        self.collector.handle_cancel_dialog()
+        return False
+
+    def _handle_document_stage(self, stage: int, title: str) -> bool:
+        """Dispatch only supported stages, including the consented final stage."""
+        if stage == 1:
+            success = self._handle_reception_document(title)
+            if not success:
+                print_warning("접수 완료를 확인하지 못해 처리를 중단합니다")
+            return bool(success)
+        if stage == 2:
+            # Stop after configuring the approval line and leave submission to the operator.
+            return self._handle_assigned_document(title)
+        if stage == 3:
+            return self._handle_final_document(title)
+        if stage == 4:
+            return self._handle_review_document(title)
+        logger.warning("Unsupported document stage: %s", stage)
+        print_warning("지원하지 않는 문서 단계라 처리를 중단합니다")
+        return False
+
+    def _handle_final_document(self, title: str) -> bool:
+        """Match a task card and verify final approval before continuing."""
+        processed_title = extract_title_from_approval(title)
+        print_document_info(processed_title, "전자결재 문서")
+        logger.info("전자결재 문서 처리 시작: %s", processed_title)
+        success = self._process_approval_document(processed_title, title)
+        if success:
+            print_info("문서 분류가 완료되었습니다. 다음 문서를 준비합니다...")
+        else:
+            print_warning("완결을 확인하지 못해 처리를 중단합니다")
+        return success
 
     @handle_pywinauto_error(
         "Reception document application", logger, default_return=False
@@ -364,23 +346,29 @@ class Main:
         return bool(result)
 
     def _flush_all_pending_updates(self) -> None:
-        """대기 중인 모든 업데이트를 Supabase에 일괄 업로드"""
+        """Flush memory at shutdown and retry only the retained failures once."""
         reception_count, card_count = (
             self.document_processor.get_pending_updates_count()
         )
+        if not (reception_count or card_count):
+            return
 
-        if reception_count > 0 or card_count > 0:
-            print_info(
-                f"대기 중인 업데이트를 처리합니다... (접수: {reception_count}개, 카드: {card_count}개)"
-            )
+        print_info(
+            f"대기 중인 업데이트를 처리합니다... (접수: {reception_count}개, 카드: {card_count}개)"
+        )
+        self.document_processor.flush_pending_updates()
+        if any(self.document_processor.get_pending_updates_count()):
+            print_info("저장하지 못한 항목을 한 번 더 처리합니다.")
             self.document_processor.flush_pending_updates()
-            remaining_receptions, remaining_cards = (
+            reception_count, card_count = (
                 self.document_processor.get_pending_updates_count()
             )
-            if remaining_receptions or remaining_cards:
-                print_warning("저장 실패 항목을 유지합니다. 재시도가 필요합니다.")
-            else:
-                print_success("모든 업데이트가 완료되었습니다.")
+            if reception_count or card_count:
+                print_warning(
+                    f"저장하지 못한 채 종료합니다. (접수: {reception_count}개, 카드: {card_count}개)"
+                )
+                return
+        print_success("모든 업데이트가 완료되었습니다.")
 
     def _process_approval_document(
         self, processed_title: str, original_title: str
@@ -457,12 +445,6 @@ class Main:
 
 def run_deletion_interface() -> None:
     """간소화된 삭제 인터페이스를 실행합니다."""
-    from ui.console_interface import (
-        ConsoleInterface,
-        print_success,
-        print_error,
-    )
-
     try:
         # 서비스 초기화 (의존성 주입 패턴, VECTOR_BACKEND에 따라 백엔드 선택)
         if config.get_vector_backend() == "local":
@@ -471,8 +453,16 @@ def run_deletion_interface() -> None:
             )
         else:
             supabase_service = SupabaseService(OpenAIEmbeddingService())
-    except Exception as e:
-        print_error(f"Supabase 서비스 초기화 실패: {e}")
+    except (
+        OSError,
+        RuntimeError,
+        ValueError,
+        sqlite3.Error,
+        HTTPError,
+        SupabaseException,
+    ) as e:
+        logger.error("Deletion backend initialization failed: %s", e)
+        print_error(f"저장소 초기화 실패: {e}")
         print_error("삭제 기능을 사용하려면 Supabase 환경변수가 필요합니다.")
         return
 
@@ -505,7 +495,7 @@ def _handle_task_card_deletion(
     """과제 카드 삭제 처리"""
     try:
         cards = list(itertools.islice(service.iter_all_cards(), 10_000))
-        selected_indices = console.show_items_for_deletion(cards, "과제 카드")
+        selected_indices = console.show_items_for_deletion(list(cards), "과제 카드")
 
         if selected_indices:
             titles_to_delete = [cards[i][0] for i in selected_indices]
@@ -514,7 +504,8 @@ def _handle_task_card_deletion(
         else:
             print_success("삭제 작업이 취소되었습니다.")
 
-    except Exception as e:
+    except (OSError, sqlite3.Error, HTTPError, APIError, IndexError) as e:
+        logger.error("Selected deletion failed: %s", e)
         print_error(f"삭제 처리 중 오류 발생: {e}")
 
     input("엔터를 눌러 계속...")
@@ -527,7 +518,9 @@ def _handle_reception_deletion(
     """접수 문서 삭제 처리"""
     try:
         receptions = list(itertools.islice(service.iter_all_receptions(), 10_000))
-        selected_indices = console.show_items_for_deletion(receptions, "접수 문서")
+        selected_indices = console.show_items_for_deletion(
+            list(receptions), "접수 문서"
+        )
 
         if selected_indices:
             titles_to_delete = [receptions[i][0] for i in selected_indices]
@@ -536,7 +529,8 @@ def _handle_reception_deletion(
         else:
             print_success("삭제 작업이 취소되었습니다.")
 
-    except Exception as e:
+    except (OSError, sqlite3.Error, HTTPError, APIError, IndexError) as e:
+        logger.error("Selected deletion failed: %s", e)
         print_error(f"삭제 처리 중 오류 발생: {e}")
 
     input("엔터를 눌러 계속...")
@@ -569,7 +563,8 @@ def _handle_individual_deletion(
         else:
             print_error(f"'{title}' {item_type} 삭제에 실패했습니다.")
 
-    except Exception as e:
+    except (OSError, sqlite3.Error, HTTPError, APIError) as e:
+        logger.error("Document deletion failed: %s", e)
         print_error(f"개별 삭제 중 오류 발생: {e}")
 
     input("엔터를 눌러 계속...")
@@ -589,7 +584,8 @@ def _handle_bulk_deletion(
             )
         else:
             print_success("일괄 삭제가 취소되었습니다.")
-    except Exception as e:
+    except (OSError, sqlite3.Error, HTTPError, APIError) as e:
+        logger.error("Bulk deletion failed: %s", e)
         print_error(f"일괄 삭제 중 오류 발생: {e}")
 
     input("엔터를 눌러 계속...")

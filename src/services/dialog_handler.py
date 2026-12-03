@@ -3,15 +3,16 @@ Dialog handler module for official document automation.
 Coordinates reception, approval, and flow state using confirmation-window readers.
 """
 
-# Trace: backlog.md - Task-card selection and confirmation fast pass
+# Trace: #135, #140, #145
 
-import _ctypes
+from enum import StrEnum
 from typing import Any, Callable
 from pywinauto.findwindows import ElementNotFoundError, ElementAmbiguousError
 from pywinauto.uia_defines import NoPatternInterfaceError
 
 from config import TimeoutConfig, UIConfig
 from utils.error_handler import setup_logger
+from utils.rpa_errors import COMError, RPA_ERRORS
 from utils.performance_logger import log_execution_time
 from utils.wait_helpers import wait_for_ui_settle
 from services.confirm_dialog_reader import ConfirmDialogReader
@@ -20,7 +21,7 @@ from dialogs.dialog_classifier import DialogClassifier, DialogAction
 logger = setup_logger(__name__)
 
 
-class DocumentFlowState:
+class DocumentFlowState(StrEnum):
     """문서 처리 흐름 상태를 나타내는 열거형"""
 
     CONTINUE = "continue"  # 다음 문서 처리 계속
@@ -42,7 +43,7 @@ class DialogHandler(ConfirmDialogReader):
         super().__init__(dlg)
         self.dialog_classifier = dialog_classifier
 
-    def check_document_flow_state(self) -> str:
+    def check_document_flow_state(self) -> DocumentFlowState:
         """
         현재 문서 처리 흐름 상태를 확인합니다.
 
@@ -104,9 +105,79 @@ class DialogHandler(ConfirmDialogReader):
         except (AttributeError, RuntimeError, ElementNotFoundError) as e:
             logger.debug("문서 흐름 상태 확인 중 예외: %s", e)
             return DocumentFlowState.CONTINUE
-        except Exception as e:
-            logger.warning("예상치 못한 오류: %s", e)
+        except RPA_ERRORS as e:
+            logger.warning("문서 흐름 상태 확인 실패: %s", e)
+            return DocumentFlowState.UNKNOWN
+
+    def handle_document_flow_dialog(
+        self,
+        state: str,
+        click_button: Callable[[Any], bool],
+        wait_for_condition: Callable[..., bool],
+        auto_continue: bool,
+    ) -> bool | DocumentFlowState:
+        """Confirm the requested prompt and report when another prompt is pending."""
+        dialog = self.dlg.child_window(title="확인", control_type="Window")
+        if not dialog.exists():
+            return state == DocumentFlowState.CONTINUE
+        original = dialog.wrapper_object()
+        action = self._read_flow_question(original)
+        if state == DocumentFlowState.EXIT:
+            if action == DocumentFlowState.EXIT:
+                click_button(original)
+            return False
+        if state != DocumentFlowState.CONTINUE or action != DocumentFlowState.CONTINUE:
+            logger.warning("Refusing unexpected flow prompt: %s", action)
+            return False
+
+        previous_title = self.dlg.window_text()
+        logger.info("Continuing to next document (automatic=%s)", auto_continue)
+        if not click_button(original):
+            return False
+        outcome: bool | DocumentFlowState = False
+
+        def observe_transition() -> bool:
+            nonlocal outcome
+            outcome = self._next_document_outcome(dialog, original, previous_title)
+            return bool(outcome)
+
+        if not wait_for_condition(
+            observe_transition, timeout=TimeoutConfig.NEXT_DOCUMENT_WAIT
+        ):
+            logger.warning("Next document did not finish loading: %s", previous_title)
+            return False
+        return outcome
+
+    def _read_flow_question(self, dialog: Any) -> DocumentFlowState:
+        """Classify only verified complete flow question bodies."""
+        text = " ".join(self.get_quick_dialog_text(dialog).split())
+        if text not in UIConfig.RECEPTION_RESULT_MESSAGES:
+            return DocumentFlowState.UNKNOWN
+        action = self.dialog_classifier.classify_dialog_action(text)
+        if action == DialogAction.EXIT:
             return DocumentFlowState.EXIT
+        if action == DialogAction.CONTINUE:
+            return DocumentFlowState.CONTINUE
+        return DocumentFlowState.UNKNOWN
+
+    def _next_document_outcome(
+        self, dialog: Any, original: Any, previous_title: str
+    ) -> bool | DocumentFlowState:
+        """Distinguish document readiness from a known modal follow-up."""
+        if dialog.exists():
+            current = dialog.wrapper_object()
+            action = self._read_flow_question(current)
+            if action == DocumentFlowState.EXIT:
+                return action
+            if (
+                action != DocumentFlowState.CONTINUE
+                or current.element_info == original.element_info
+            ):
+                return False
+            title = self.dlg.window_text()
+            return action if title.strip() and title != previous_title else False
+        title = self.dlg.window_text()
+        return bool(title.strip() and title != previous_title and self.dlg.is_enabled())
 
     @log_execution_time(logger)
     def _confirm_known_reception_body(
@@ -123,7 +194,7 @@ class DialogHandler(ConfirmDialogReader):
             AttributeError,
             RuntimeError,
             OSError,
-            _ctypes.COMError,
+            COMError,
             IndexError,
             ValueError,
             NoPatternInterfaceError,
@@ -153,7 +224,7 @@ class DialogHandler(ConfirmDialogReader):
                 AttributeError,
                 RuntimeError,
                 OSError,
-                _ctypes.COMError,
+                COMError,
                 IndexError,
                 ValueError,
                 NoPatternInterfaceError,
@@ -189,7 +260,7 @@ class DialogHandler(ConfirmDialogReader):
             AttributeError,
             RuntimeError,
             OSError,
-            _ctypes.COMError,
+            COMError,
             IndexError,
             ValueError,
             NoPatternInterfaceError,
@@ -237,7 +308,7 @@ class DialogHandler(ConfirmDialogReader):
             AttributeError,
             RuntimeError,
             OSError,
-            _ctypes.COMError,
+            COMError,
             IndexError,
             ValueError,
             NoPatternInterfaceError,
@@ -270,7 +341,7 @@ class DialogHandler(ConfirmDialogReader):
                 AttributeError,
                 RuntimeError,
                 OSError,
-                _ctypes.COMError,
+                COMError,
                 IndexError,
                 ValueError,
                 NoPatternInterfaceError,
@@ -418,7 +489,7 @@ class DialogHandler(ConfirmDialogReader):
             AttributeError,
             RuntimeError,
             OSError,
-            _ctypes.COMError,
+            COMError,
             IndexError,
             ValueError,
             NoPatternInterfaceError,

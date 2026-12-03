@@ -3,13 +3,15 @@ Button controller module for official document automation.
 Handles all button click operations with unified logic.
 """
 
-# Trace: backlog.md - Avoid toolbar combo expansion during approval lookup
+# Trace: #140, #146
 
 from typing import Any
 from pywinauto import keyboard
+from pywinauto.findwindows import ElementNotFoundError
 
 from config import UIConfig, TimeoutConfig
 from utils.error_handler import setup_logger
+from utils.rpa_errors import RPA_ERRORS
 from utils.wait_helpers import wait_for_ui_settle
 
 logger = setup_logger(__name__)
@@ -191,24 +193,35 @@ class ButtonController:
         """
         return self.click_dialog_button_unified("confirm")
 
+    def click_flow_confirmation(self, dialog: Any) -> bool:
+        """Click a known confirmation button on the retained dialog wrapper."""
+        try:
+            titles = {title for title, _ in UIConfig.DIALOG_BUTTON_PATTERNS["confirm"]}
+            buttons = [
+                button
+                for button in dialog.descendants(control_type="Button")
+                if button.window_text() in titles
+                and button.is_visible()
+                and button.is_enabled()
+            ]
+            if len(buttons) != 1:
+                logger.warning("Flow confirmation button missing or ambiguous")
+                return False
+            buttons[0].click()
+            return True
+        except RPA_ERRORS as error:
+            logger.warning("Flow confirmation click failed: %s", error)
+            return False
+
     def click_approval_button(self) -> bool:
-        """
-        결재 버튼을 클릭합니다.
-
-        Returns:
-            bool: 결재 버튼 클릭 성공 여부
-
-        Raises:
-            Exception: 결재 버튼을 찾을 수 없는 경우
-        """
+        """Click the exact approval button or raise a pywinauto lookup error."""
         try:
             button = self.dlg.child_window(title="결재", control_type="Button")
-            if button.exists() and button.is_enabled():
-                logger.info("결재 버튼 클릭")
-                button.click()
-                return True
-            else:
-                raise Exception("결재 버튼을 찾을 수 없습니다")
-        except Exception as e:
-            logger.error("결재 버튼 클릭 실패: %s", e)
+            if not button.exists() or not button.is_enabled():
+                raise ElementNotFoundError("결재 버튼을 찾을 수 없습니다")
+            logger.info("결재 버튼 클릭")
+            button.click()
+            return True
+        except RPA_ERRORS as error:
+            logger.error("결재 버튼 클릭 실패: %s", error)
             raise

@@ -1,4 +1,4 @@
-# Trace: backlog.md - Task-card selection and confirmation fast pass
+# Trace: #135, #140
 """
 공문 처리기를 제어하는 모듈.
 pywinauto를 활용하여 전자결재 및 접수 창과 상호작용합니다.
@@ -6,8 +6,6 @@ pywinauto를 활용하여 전자결재 및 접수 창과 상호작용합니다.
 
 import time
 from typing import List, Optional, Callable, Any, cast, Tuple
-from enum import Enum
-import _ctypes
 import pyperclip
 from pywinauto import Application, keyboard
 from pywinauto.timings import TimeoutError as PyWinAutoTimeoutError
@@ -15,6 +13,7 @@ from pywinauto.findwindows import ElementAmbiguousError, ElementNotFoundError
 
 from config import TimeoutConfig, UIConfig
 from utils.error_handler import setup_logger, handle_pywinauto_error
+from utils.rpa_errors import COMError, RPA_ERRORS
 from utils.performance_logger import log_execution_time
 from utils.wait_helpers import wait_for_poll_interval, wait_for_ui_settle
 from dialogs.dialog_classifier import DialogClassifier, DialogAction
@@ -88,7 +87,7 @@ class OfficialCollector:
                 RuntimeError,
             ) as e:
                 logger.debug("요소 대기 중 오류 (계속 시도): %s", e)
-            except (OSError, _ctypes.COMError, ValueError) as e:
+            except (OSError, COMError, ValueError) as e:
                 logger.warning("요소 대기 중 예상치 못한 오류: %s", e)
             wait_for_poll_interval(interval)
         return False
@@ -122,7 +121,7 @@ class OfficialCollector:
                 RuntimeError,
             ) as e:
                 logger.debug("조건 확인 중 오류 (계속 시도): %s", e)
-            except (OSError, _ctypes.COMError) as e:
+            except (OSError, COMError) as e:
                 # COM 오류 (-2147220991, '이벤트에서 가입자를 불러낼 수 없습니다') 처리
                 if e.args and e.args[0] == -2147220991:
                     logger.debug("COM 이벤트 오류 (계속 시도): %s", e)
@@ -550,7 +549,7 @@ class OfficialCollector:
         logger.info("Verified task-card selection: %s", selected)
         return True
 
-    def check_document_flow_state(self) -> str:
+    def check_document_flow_state(self) -> DocumentFlowState:
         """
         현재 문서 처리 흐름 상태를 확인합니다.
 
@@ -559,69 +558,20 @@ class OfficialCollector:
         """
         return self.dialog_handler.check_document_flow_state()
 
-    @handle_pywinauto_error("문서 흐름 대화상자 처리", logger, default_return=False)
     def handle_document_flow_dialog(
         self, state: str, auto_continue: bool = True
-    ) -> bool:
-        """
-        문서 처리 흐름 대화상자를 처리합니다.
-
-        Args:
-            state: 현재 문서 흐름 상태
-            auto_continue: 자동으로 다음 문서 처리를 계속할지 여부
-
-        Returns:
-            bool: 처리 계속 여부 (True: 계속, False: 종료)
-        """
-        if state == DocumentFlowState.CONTINUE:
-            dialog = self.dlg.child_window(title="확인", control_type="Window")
-            if not dialog.exists():
-                return True
-            text = self.dialog_handler.get_confirm_dialog_text()
-            if (
-                self.dialog_classifier.classify_dialog_action(text)
-                != DialogAction.CONTINUE
-            ):
-                logger.warning("Refusing unexpected continuation prompt: %s", text)
-                return False
-            previous_title = self.dlg.window_text()
-            msg = (
-                "자동으로 다음 문서 처리 계속"
-                if auto_continue
-                else "다음 문서 처리 여부를 사용자가 결정"
+    ) -> bool | DocumentFlowState:
+        """Handle a flow dialog or report a verified follow-up for the caller."""
+        try:
+            return self.dialog_handler.handle_document_flow_dialog(
+                state,
+                self.button_controller.click_flow_confirmation,
+                self._wait_for_condition,
+                auto_continue,
             )
-            logger.info(msg)
-            if not self.button_controller.click_dialog_button_unified(
-                "confirm", dialog
-            ):
-                return False
-            ready = self._wait_for_condition(
-                lambda: self._next_document_ready(dialog, previous_title),
-                timeout=TimeoutConfig.NEXT_DOCUMENT_WAIT,
-            )
-            if not ready:
-                logger.warning(
-                    "Next document did not finish loading: %s", previous_title
-                )
-            return ready
-        elif state == DocumentFlowState.EXIT:
-            logger.info("문서 처리 종료 확인")
-            self.button_controller.click_dialog_button_unified("confirm")
+        except RPA_ERRORS as error:
+            logger.warning("Document flow dialog unavailable: %s", error)
             return False
-        elif state == DocumentFlowState.UNKNOWN:
-            logger.warning("알 수 없는 대화상자 - 기본 처리")
-            self.button_controller.click_dialog_button_unified("confirm")
-            return False
-        else:
-            logger.warning("알 수 없는 상태: %s", state)
-            return False
-
-    def _next_document_ready(self, dialog: Any, previous_title: str) -> bool:
-        """Do not expose the old or empty title while the next document is loading."""
-        if dialog.exists():
-            return False
-        title = self.dlg.window_text()
-        return bool(title.strip() and title != previous_title and self.dlg.is_enabled())
 
     def handle_cancel_dialog(self) -> bool:
         """

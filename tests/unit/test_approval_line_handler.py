@@ -67,7 +67,35 @@ def test_resolve_line_refuses_incomplete_org_reads():
     handler = ApprovalLineHandler()
     tree = FakeTree("한국교원대학교", {"IT": ["Kim Manager"], "HR": []})
     dialog = FakeDialog(tree, FakeListView([]))
+    tree.get_item(["한국교원대학교", "HR"]).child_hint = 1
     assert handler.resolve_approvers(dialog, ["Kim"], immediate_wait) is None
+
+
+def test_resolve_line_skips_verified_empty_department():
+    handler = ApprovalLineHandler()
+    tree = FakeTree("한국교원대학교", {"IT": ["Kim Manager"], "Empty": []})
+    dialog = FakeDialog(tree, FakeListView([]))
+    assert handler.resolve_approvers(dialog, ["Kim"], immediate_wait) == [
+        Approver("IT", "Kim")
+    ]
+
+
+def test_staged_homonym_is_replaced_using_the_requested_department():
+    tree = FakeTree("한국교원대학교", {"IT": ["Kim Manager"], "HR": ["Kim Staff"]})
+    rows = FakeListView([["Staff", "", "", "Kim"]])
+    dialog = FakeDialog(tree, rows)
+
+    def add_selected():
+        department = tree.get_item(["한국교원대학교", "IT"])
+        assert department.children()[0].selected
+        rows.prepend(["Manager", "", "", "Kim"])
+
+    dialog.add_button._effect = add_selected
+    assert ApprovalLineHandler().set_approval_line(
+        dialog, [Approver("IT", "Kim")], immediate_wait
+    )
+    assert rows.get_item(0, 0)["text"] == "Manager"
+    assert dialog.remove_button.clicks == 1
 
 
 def test_department_listing_respects_loading_timeout():
@@ -121,6 +149,7 @@ class FakeNode:
     def __init__(self, text: str, kids: Optional[List["FakeNode"]] = None) -> None:
         self._text = text
         self._kids = kids or []
+        self.child_hint = int(bool(self._kids))
         self.selected = False
         self.expanded = False
 
@@ -135,6 +164,9 @@ class FakeNode:
 
     def is_expanded(self) -> bool:
         return self.expanded
+
+    def item(self) -> SimpleNamespace:
+        return SimpleNamespace(cChildren=self.child_hint)
 
     def children(self) -> List["FakeNode"]:
         # Models lazy loading: children appear only after expand().

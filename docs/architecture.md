@@ -41,12 +41,13 @@ Dependency flows downward: `main.py` → `services/` → `utils/` + `config.py`.
 - A service never instantiates a sibling service.
 - `supabase_service.py` is the only module that imports the Supabase client; embedding calls go through `OpenAIEmbeddingService`.
 - `official_service.py` is mid-split into `window_manager` / `dialog_handler` / `button_controller` — put new RPA logic in the split modules, not the monolith.
-- `DialogHandler` inherits confirmation-window discovery and text extraction from `ConfirmDialogReader`; it retains reception/approval orchestration, classification and its existing constructor and public methods. Readers do not classify or click dialogs.
+- `DialogHandler` inherits confirmation-window discovery and text extraction from `ConfirmDialogReader` and handles reception, approval, and document-flow dialogs.
+- `ApprovalOrgChart` reads departments and resolves approver identities. `ApprovalLineHandler` stages, orders, and confirms the resulting approval line.
 - `data/base_data.json` seeds lists; runtime caches live in `data/backup/` and `.cache/`.
 
 ## Data Access
 
-All persistence goes through `SupabaseService`: tables `reception_documents`, `task_cards`, `document_embeddings`. Similarity search runs in SQL (CTE dedup); service-side dedup is fallback only. Batch RPA mutations accumulate in memory and flush once via `flush_pending_updates()`. Large reads stream through `iter_all_cards()` / `iter_all_receptions()` (batch 500) — never load full tables into memory.
+All persistence goes through `SupabaseService`: tables `reception_documents`, `task_cards`, `document_embeddings`. Similarity search runs in SQL (CTE dedup); service-side dedup is fallback only. `DocumentUpdateQueue` retains verified mappings in memory and flushes them via `flush_pending_updates()`. Shutdown retries retained failures once. Large reads stream through `iter_all_cards()` / `iter_all_receptions()` (batch 500) — never load full tables into memory.
 
 ## Local Backend Gotchas
 
