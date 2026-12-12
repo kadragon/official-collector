@@ -311,11 +311,15 @@ class OfficialCollector:
     @handle_pywinauto_error("Reviewed document approval", logger, default_return=False)
     def approve_reviewed_document(self, title: str) -> bool:
         """Submit the consented document and require a new approval result window."""
-        if self.get_official_title() != title:
-            logger.warning("Reviewed document changed before submission")
-            return False
+
+        def click_if_current() -> bool:
+            if self.get_official_title() != title:
+                logger.warning("Reviewed document changed before submission")
+                return False
+            return bool(self.click_review_approval_button())
+
         return self.dialog_handler.submit_reviewed_approval(
-            self.click_review_approval_button, self._wait_for_condition
+            click_if_current, self._wait_for_condition
         )
 
     @log_execution_time(logger)

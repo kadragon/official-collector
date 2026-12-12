@@ -157,9 +157,10 @@ class UIConfig:
     DOCUMENT_CONTINUE_QUESTION = "다음 문서를 처리하겠습니까?"
     DOCUMENT_EXIT_QUESTION = "종료하시겠습니까?"
     DOCUMENT_FLOW_QUESTIONS = (DOCUMENT_CONTINUE_QUESTION, DOCUMENT_EXIT_QUESTION)
+    APPROVAL_COMPLETION_MESSAGE = "결재문서가 완료되었습니다."
     # Known body clauses from existing readers and the verified next-document prompt.
     APPROVAL_COMPLETION_MESSAGES = (
-        "결재문서가 완료되었습니다.",
+        APPROVAL_COMPLETION_MESSAGE,
         "결재문서를 처리하였습니다.",
     )
     REVIEW_RESULT_MESSAGES = DOCUMENT_FLOW_QUESTIONS + tuple(
@@ -171,7 +172,7 @@ class UIConfig:
         for parts in product((CIRCULATION_COMPLETION_MESSAGE,), DOCUMENT_FLOW_QUESTIONS)
     )
     APPROVAL_RESULT_MESSAGES = RECEPTION_RESULT_MESSAGES + (
-        "결재문서가 완료되었습니다.",
+        APPROVAL_COMPLETION_MESSAGE,
     )
     APPROVAL_LINE_SAVED_MESSAGE = "결재선 변경을 완료했습니다."
     TASK_CARD_SELECT_ID = 6451

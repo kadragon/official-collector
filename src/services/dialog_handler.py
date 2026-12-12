@@ -8,7 +8,8 @@ Coordinates reception, approval, and flow state using confirmation-window reader
 from enum import StrEnum
 from typing import Any, Callable, NamedTuple
 from pywinauto.findwindows import ElementNotFoundError, ElementAmbiguousError
-from pywinauto.uia_defines import NoPatternInterfaceError
+from pywinauto.uia_defines import IUIA, NoPatternInterfaceError
+from pywinauto.uia_element_info import UIAElementInfo
 
 from config import TimeoutConfig, UIConfig
 from utils.error_handler import setup_logger
@@ -492,7 +493,10 @@ class DialogHandler(ConfirmDialogReader):
             self._wait_for_new_review_window(
                 scope,
                 before_submit | set(before_confirm),
-                UIConfig.REVIEW_RESULT_MESSAGES,
+                (
+                    *UIConfig.REVIEW_RESULT_MESSAGES,
+                    UIConfig.APPROVAL_COMPLETION_MESSAGE,
+                ),
                 TimeoutConfig.REVIEW_RESULT_WAIT,
                 wait_for_condition,
             )
@@ -501,14 +505,21 @@ class DialogHandler(ConfirmDialogReader):
 
     def _review_windows(self, scope: Any) -> dict[tuple[int, ...], Any]:
         """Snapshot confirmation window identities, including hidden windows."""
-        windows = {}
-        for dialog in scope.descendants(
+        uia = IUIA()
+        condition = uia.build_condition(
             title=UIConfig.CONFIRM_BUTTON, control_type="Window"
-        ):
-            runtime_id = dialog.element_info.runtime_id
+        )
+        # pywinauto's descendants() can return an empty list after a COM error.
+        elements = scope.element_info.element.FindAll(
+            uia.tree_scope["descendants"], condition
+        )
+        windows = {}
+        for index in range(elements.Length):
+            element = UIAElementInfo(elements.GetElement(index))
+            runtime_id = element.runtime_id
             if not runtime_id:
                 raise RuntimeError("Unable to identify a reviewed approval window")
-            windows[tuple(runtime_id)] = dialog
+            windows[tuple(runtime_id)] = scope.backend.generic_wrapper_class(element)
         return windows
 
     def _wait_for_new_review_window(

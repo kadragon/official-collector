@@ -15,6 +15,7 @@ from services.dialog_handler import DialogHandler
 from services.approval_line_handler import ApprovalLineHandler
 from services.window_manager import WindowManager
 from dialogs.dialog_classifier import DialogClassifier
+from utils.rpa_errors import COMError
 
 
 def make_collector():
@@ -414,31 +415,58 @@ def review_window(runtime_id, *body_fields, visible=True):
     return window, button
 
 
-def review_submission(before, submitted):
+@pytest.fixture
+def review_submission(monkeypatch):
     """Expose the submitted windows only when the approval action actually occurs."""
-    collector = make_collector()
-    collector.get_official_title = Mock(return_value="전자결재: budget")
-    collector.dlg = Mock()
-    collector.dlg.window_text.return_value = "전자결재: budget"
-    collector.button_controller = Mock()
-    collector.dialog_handler = DialogHandler(collector.dlg, DialogClassifier())
-    current = list(before)
-    collector.dlg.wrapper_object.return_value.descendants.side_effect = (
-        lambda **criteria: list(current)
+    monkeypatch.setattr(
+        "services.dialog_handler.UIAElementInfo", lambda element: element
+    )
+    monkeypatch.setattr(
+        "services.dialog_handler.IUIA",
+        lambda: SimpleNamespace(tree_scope={"descendants": 4}, build_condition=Mock()),
     )
 
-    def click():
-        current[:] = submitted
-        collector.dlg.window_text.return_value = "전자결재: following"
-        return True
+    def make_submission(before, submitted):
+        collector = make_collector()
+        collector.get_official_title = Mock(return_value="전자결재: budget")
+        collector.dlg = Mock()
+        collector.dlg.window_text.return_value = "전자결재: budget"
+        collector.button_controller = Mock()
+        collector.dialog_handler = DialogHandler(collector.dlg, DialogClassifier())
+        current = list(before)
+        scope = collector.dlg.wrapper_object.return_value
 
-    collector.button_controller.click_approval_button.side_effect = click
-    return collector, current
+        def find_windows(*_):
+            elements = [
+                SimpleNamespace(
+                    runtime_id=window.element_info.runtime_id, wrapper=window
+                )
+                for window in current
+            ]
+            return SimpleNamespace(
+                Length=len(elements), GetElement=elements.__getitem__
+            )
+
+        def click():
+            current[:] = submitted
+            collector.dlg.window_text.return_value = "전자결재: following"
+            return True
+
+        scope.element_info.element.FindAll.side_effect = find_windows
+        scope.backend.generic_wrapper_class.side_effect = (
+            lambda element: element.wrapper
+        )
+        collector.button_controller.click_approval_button.side_effect = click
+        return collector, current
+
+    return make_submission
 
 
 @pytest.mark.parametrize("body", UIConfig.DOCUMENT_FLOW_QUESTIONS)
 @pytest.mark.parametrize("new_window", [False, True])
-def test_review_result_must_be_new_before_accepting_direct_followup(body, new_window):
+def test_review_result_must_be_new_before_accepting_direct_followup(
+    body, new_window, review_submission
+):
     original, _ = review_window((42, 1), body)
     result, button = review_window((42, 2 if new_window else 1), body)
     collector, _ = review_submission([original], [result])
@@ -448,7 +476,7 @@ def test_review_result_must_be_new_before_accepting_direct_followup(body, new_wi
     button.click.assert_not_called()
 
 
-def test_review_reads_new_followup_body_from_separate_uia_fields():
+def test_review_reads_new_followup_body_from_separate_uia_fields(review_submission):
     result, button = review_window(
         (42, 1), "결재문서를 처리하였습니다.\n", UIConfig.DOCUMENT_CONTINUE_QUESTION
     )
@@ -459,7 +487,9 @@ def test_review_reads_new_followup_body_from_separate_uia_fields():
 
 
 @pytest.mark.parametrize("result_id", [(42, 1), (42, 2), (42, 3), (42, 4), None])
-def test_review_confirmation_requires_a_new_result_after_confirm_click(result_id):
+def test_review_confirmation_requires_a_new_result_after_confirm_click(
+    result_id, review_submission
+):
     old, _ = review_window((42, 1), UIConfig.DOCUMENT_EXIT_QUESTION, visible=False)
     prompt, confirm = review_window((42, 2), UIConfig.REVIEW_APPROVAL_QUESTION)
     hidden, _ = review_window((42, 4), UIConfig.DOCUMENT_EXIT_QUESTION, visible=False)
@@ -481,7 +511,9 @@ def test_review_confirmation_requires_a_new_result_after_confirm_click(result_id
 @pytest.mark.parametrize(
     "body", [UIConfig.REVIEW_APPROVAL_QUESTION, UIConfig.DOCUMENT_CONTINUE_QUESTION]
 )
-def test_review_refuses_a_known_clause_with_an_unexpected_body_field(body, caplog):
+def test_review_refuses_a_known_clause_with_an_unexpected_body_field(
+    body, caplog, review_submission
+):
     dialog, button = review_window((42, 1), body, "unexpected client message")
     collector, _ = review_submission([], [dialog])
 
@@ -490,7 +522,9 @@ def test_review_refuses_a_known_clause_with_an_unexpected_body_field(body, caplo
     button.click.assert_not_called()
 
 
-def test_review_does_not_submit_without_a_readable_pre_click_snapshot():
+def test_review_does_not_submit_without_a_readable_pre_click_snapshot(
+    review_submission,
+):
     dialog, _ = review_window(None, UIConfig.DOCUMENT_EXIT_QUESTION)
     collector, _ = review_submission([dialog], [])
 
@@ -498,7 +532,49 @@ def test_review_does_not_submit_without_a_readable_pre_click_snapshot():
     collector.button_controller.click_approval_button.assert_not_called()
 
 
-def test_review_rejects_ambiguous_post_click_confirmation_windows():
+def test_review_does_not_submit_when_native_window_enumeration_fails(review_submission):
+    stale, _ = review_window((42, 1), UIConfig.DOCUMENT_EXIT_QUESTION)
+    collector, _ = review_submission([], [stale])
+    scope = collector.dlg.wrapper_object.return_value
+    scope.element_info.element.FindAll.side_effect = COMError(
+        -2147467259, "Window enumeration failed", None
+    )
+
+    assert not collector.approve_reviewed_document("전자결재: budget")
+    collector.button_controller.click_approval_button.assert_not_called()
+
+
+def test_review_rechecks_document_after_reading_pre_click_windows(review_submission):
+    result, _ = review_window((42, 1), UIConfig.DOCUMENT_EXIT_QUESTION)
+    collector, _ = review_submission([], [result])
+    scope = collector.dlg.wrapper_object.return_value
+    collector.get_official_title.side_effect = lambda: (
+        "전자결재: following"
+        if scope.element_info.element.FindAll.called
+        else "전자결재: budget"
+    )
+
+    assert not collector.approve_reviewed_document("전자결재: budget")
+    collector.button_controller.click_approval_button.assert_not_called()
+
+
+def test_review_accepts_new_standalone_completion_after_confirm_click(
+    review_submission,
+):
+    prompt, confirm = review_window((42, 1), UIConfig.REVIEW_APPROVAL_QUESTION)
+    result, button = review_window((42, 2), "결재문서가 완료되었습니다.")
+    collector, current = review_submission([], [prompt])
+
+    def show_result():
+        current[:] = [result]
+
+    confirm.click.side_effect = show_result
+    assert collector.approve_reviewed_document("전자결재: budget")
+    confirm.click.assert_called_once()
+    button.click.assert_not_called()
+
+
+def test_review_rejects_ambiguous_post_click_confirmation_windows(review_submission):
     result, _ = review_window((42, 1), UIConfig.DOCUMENT_EXIT_QUESTION)
     prompt, button = review_window((42, 2), UIConfig.REVIEW_APPROVAL_QUESTION)
     collector, _ = review_submission([], [result, prompt])
