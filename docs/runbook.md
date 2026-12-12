@@ -37,6 +37,8 @@ No build step — interpreted Python, entry `src/main.py`.
 | `uv run ./src/main.py --delete` | Cleanup / deletion workflow (destructive — see below) |
 | `uv run -m src.debug.debug_manager` | pywinauto window-inspection / dialog monitoring |
 
+Batch runs show the current document number and cumulative attempts and successes. The renderer uses Rich message lines so the Windows console prompts retain control of the cursor.
+
 ## Test
 
 | Command | Purpose |

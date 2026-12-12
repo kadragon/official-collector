@@ -1,6 +1,6 @@
 """공문 자동 분류 및 처리를 위한 메인 모듈."""
 
-# Trace: #140, #141, #144, #145, #148
+# Trace: #133, #140, #141, #144, #145, #148
 
 import itertools
 import sqlite3
@@ -119,6 +119,7 @@ class Main:
             try:
                 title = self.collector.get_official_title()
                 processed_count += 1
+                print_info(f"{processed_count}번 문서 처리 중")
                 stage = self._classify_document(title)
                 if stage is None:
                     print_warning("문서 단계를 읽지 못해 처리를 중단합니다")
@@ -133,6 +134,7 @@ class Main:
 
             successful = self._handle_document_stage(stage, title)
             success_count += int(successful)
+            print_info(f"처리 시도 {processed_count}건 · 성공 {success_count}건")
             if not successful or stage == 2:
                 break
             wait_for_document_turnaround()

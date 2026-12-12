@@ -1,14 +1,17 @@
-# Trace: backlog.md - Approval decision memory / Stored reception handler resolution
+# Trace: #133, Approval decision memory / Stored reception handler resolution
 """Composition and stage dispatch tests without external services or GUI actions."""
 
+import re
 from unittest.mock import Mock
 import pytest
 
+from config import get_config
 import main
 
 
 @pytest.fixture(autouse=True)
 def configured_identity(monkeypatch):
+    monkeypatch.setattr(main, "config", get_config())
     monkeypatch.setattr(main.config, "_my_name", "Me")
 
 
@@ -238,7 +241,10 @@ def test_run_other_handler_never_enters_classification_or_line_registration(
     assert app.collector.check_document_flow_state.call_count == 2
 
 
-def test_review_run_processes_two_documents_with_separate_consent(monkeypatch):
+@pytest.mark.parametrize("second_success", [True, False])
+def test_review_run_processes_two_documents_with_separate_consent(
+    monkeypatch, capsys, second_success
+):
     app = main.Main.__new__(main.Main)
     app.auto_continue = True
     app.collector = Mock()
@@ -259,7 +265,7 @@ def test_review_run_processes_two_documents_with_separate_consent(monkeypatch):
         second,
     ]
     app.collector.read_approval_role_members.return_value = [("업무담당자", "Other")]
-    app.collector.approve_reviewed_document.return_value = True
+    app.collector.approve_reviewed_document.side_effect = [True, second_success]
     app.document_processor.get_pending_updates_count.return_value = (0, 0)
     monkeypatch.setattr(main, "clear_screen", lambda: None)
     monkeypatch.setattr(main, "wait_for_document_turnaround", lambda: None)
@@ -270,7 +276,18 @@ def test_review_run_processes_two_documents_with_separate_consent(monkeypatch):
     app.run()
     assert consent.call_count == 2
     assert app.collector.approve_reviewed_document.call_count == 2
-    summary.assert_called_once_with(2, 2)
+    success_count = 1 + int(second_success)
+    summary.assert_called_once_with(success_count, 2)
+    progress = re.findall(
+        r"\d+번 문서 처리 중|처리 시도 \d+건 · 성공 \d+건",
+        capsys.readouterr().out,
+    )
+    assert progress == [
+        "1번 문서 처리 중",
+        "처리 시도 1건 · 성공 1건",
+        "2번 문서 처리 중",
+        f"처리 시도 2건 · 성공 {success_count}건",
+    ]
 
 
 def test_reception_resets_previous_department_before_exact_reuse(monkeypatch):
