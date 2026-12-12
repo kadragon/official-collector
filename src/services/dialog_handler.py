@@ -3,7 +3,7 @@ Dialog handler module for official document automation.
 Coordinates reception, approval, and flow state using confirmation-window readers.
 """
 
-# Trace: #135, #140, #145
+# Trace: #135, #137, #140, #145
 
 from enum import StrEnum
 from typing import Any, Callable, NamedTuple
@@ -447,49 +447,107 @@ class DialogHandler(ConfirmDialogReader):
             else:
                 logger.info("결재 진행 확인 대화상자가 나타나지 않음")
 
-    def confirm_reviewed_approval(self, wait_for_condition: Callable) -> bool:
-        """Confirm a known approval prompt, or accept an already-visible result."""
-        dialog = self.dlg.child_window(title="확인", control_type="Window")
+    def submit_reviewed_approval(
+        self, click_approval: Callable[[], bool], wait_for_condition: Callable
+    ) -> bool:
+        """Require a new result window after submitting or confirming approval."""
+        scope = self.dlg.wrapper_object()
+        before_submit = set(self._review_windows(scope))
+        if not click_approval():
+            return False
+        prompt = self._wait_for_new_review_window(
+            scope,
+            before_submit,
+            (UIConfig.REVIEW_APPROVAL_QUESTION, *UIConfig.REVIEW_RESULT_MESSAGES),
+            TimeoutConfig.REVIEW_CONFIRMATION_WAIT,
+            wait_for_condition,
+        )
+        if prompt is None:
+            return False
+        window_id, dialog, body = prompt
+        if body != UIConfig.REVIEW_APPROVAL_QUESTION:
+            return True
+        buttons = [
+            button
+            for button in dialog.descendants(
+                title=UIConfig.CONFIRM_BUTTON, control_type="Button"
+            )
+            if button.is_visible() and button.is_enabled()
+        ]
+        if len(buttons) != 1:
+            logger.warning("Reviewed approval confirmation button missing or ambiguous")
+            return False
+
+        before_confirm = self._review_windows(scope)
+        visible_ids = [
+            candidate_id
+            for candidate_id, candidate in before_confirm.items()
+            if candidate.is_visible()
+        ]
+        if visible_ids != [window_id] or not dialog.is_visible():
+            logger.warning("Reviewed approval confirmation changed before clicking")
+            return False
+        buttons[0].click()
+        return (
+            self._wait_for_new_review_window(
+                scope,
+                before_submit | set(before_confirm),
+                UIConfig.REVIEW_RESULT_MESSAGES,
+                TimeoutConfig.REVIEW_RESULT_WAIT,
+                wait_for_condition,
+            )
+            is not None
+        )
+
+    def _review_windows(self, scope: Any) -> dict[tuple[int, ...], Any]:
+        """Snapshot confirmation window identities, including hidden windows."""
+        windows = {}
+        for dialog in scope.descendants(
+            title=UIConfig.CONFIRM_BUTTON, control_type="Window"
+        ):
+            runtime_id = dialog.element_info.runtime_id
+            if not runtime_id:
+                raise RuntimeError("Unable to identify a reviewed approval window")
+            windows[tuple(runtime_id)] = dialog
+        return windows
+
+    def _wait_for_new_review_window(
+        self,
+        scope: Any,
+        existing_ids: set[tuple[int, ...]],
+        expected_bodies: tuple[str, ...],
+        timeout: float,
+        wait_for_condition: Callable,
+    ) -> tuple[tuple[int, ...], Any, str] | None:
+        """Read a single new visible window and retain the wrapper that matched."""
         observed_text = ""
-        prompt_kind = ""
+        match = None
 
         def ready() -> bool:
-            nonlocal observed_text, prompt_kind
-            if not dialog.exists():
+            nonlocal match, observed_text
+            visible = [
+                (window_id, dialog)
+                for window_id, dialog in self._review_windows(scope).items()
+                if dialog.is_visible()
+            ]
+            if len(visible) != 1:
                 return False
-            observed_text = self.get_confirm_dialog_text()
-            action = self.dialog_classifier.classify_dialog_action(observed_text)
-            if (
-                action == DialogAction.APPROVE
-                and "결재를 진행하시겠습니까" in observed_text
-            ):
-                prompt_kind = "approval"
-            elif (
-                action == DialogAction.CONTINUE
-                and "다음 문서를 처리하겠습니까" in observed_text
-            ) or (action == DialogAction.EXIT and "종료하시겠습니까" in observed_text):
-                prompt_kind = "result"
-            else:
-                prompt_kind = ""
-            return bool(prompt_kind)
-
-        if not wait_for_condition(
-            ready,
-            timeout=TimeoutConfig.REVIEW_CONFIRMATION_WAIT,
-        ):
-            logger.warning(
-                "Reviewed approval confirmation unavailable or unexpected: observed=%r",
-                observed_text,
-            )
-            return False
-        if prompt_kind == "result":
-            logger.info(
-                "Reviewed approval already has a result prompt: %s", observed_text
-            )
+            window_id, dialog = visible[0]
+            if window_id in existing_ids:
+                return False
+            observed_text = self.get_quick_dialog_text(dialog)
+            body = " ".join(observed_text.split())
+            if body not in expected_bodies:
+                return False
+            match = (window_id, dialog, body)
             return True
-        dialog.child_window(title="확인", class_name="Button").click()
-        logger.info("Reviewed approval confirmation clicked: %s", observed_text)
-        return True
+
+        if not wait_for_condition(ready, timeout=timeout):
+            logger.warning(
+                "No new verified reviewed approval window: observed=%r", observed_text
+            )
+            return None
+        return match
 
     @log_execution_time(logger)
     def handle_approval_result(self, click_confirm_callback: Callable) -> bool:

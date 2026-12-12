@@ -1,4 +1,4 @@
-# Trace: #140
+# Trace: #137, #140
 """
 Configuration module for the official document automation system.
 """
@@ -151,20 +151,24 @@ class UIConfig:
     ADD_APPROVER_BUTTON = "▶ 추가"
     REMOVE_APPROVER_BUTTON = "◀ 삭제"
     CONFIRM_BUTTON = "확인"
+    REVIEW_APPROVAL_QUESTION = "결재를 진행하시겠습니까?"
     RECEPTION_CONFIRM_MESSAGE = "문서를 접수하시겠습니까?"
     CIRCULATION_COMPLETION_MESSAGE = "공람지정을 완료하였습니다."
     DOCUMENT_CONTINUE_QUESTION = "다음 문서를 처리하겠습니까?"
     DOCUMENT_EXIT_QUESTION = "종료하시겠습니까?"
     DOCUMENT_FLOW_QUESTIONS = (DOCUMENT_CONTINUE_QUESTION, DOCUMENT_EXIT_QUESTION)
     # Known body clauses from existing readers and the verified next-document prompt.
-    DOCUMENT_COMPLETION_MESSAGES = (
+    APPROVAL_COMPLETION_MESSAGES = (
         "결재문서가 완료되었습니다.",
         "결재문서를 처리하였습니다.",
-        CIRCULATION_COMPLETION_MESSAGE,
     )
-    RECEPTION_RESULT_MESSAGES = DOCUMENT_FLOW_QUESTIONS + tuple(
+    REVIEW_RESULT_MESSAGES = DOCUMENT_FLOW_QUESTIONS + tuple(
         " ".join(parts)
-        for parts in product(DOCUMENT_COMPLETION_MESSAGES, DOCUMENT_FLOW_QUESTIONS)
+        for parts in product(APPROVAL_COMPLETION_MESSAGES, DOCUMENT_FLOW_QUESTIONS)
+    )
+    RECEPTION_RESULT_MESSAGES = REVIEW_RESULT_MESSAGES + tuple(
+        " ".join(parts)
+        for parts in product((CIRCULATION_COMPLETION_MESSAGE,), DOCUMENT_FLOW_QUESTIONS)
     )
     APPROVAL_RESULT_MESSAGES = RECEPTION_RESULT_MESSAGES + (
         "결재문서가 완료되었습니다.",
