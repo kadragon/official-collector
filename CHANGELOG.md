@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- [fix] Require a newly observed next/exit window to verify reviewed approval (#137).
 - [feat] Show batch attempt and success counts during document processing (#133).
 - [fix] Verify staged approver identity and follow-up dialogs, route document stages explicitly, and retry failed learning once before exit.
 
