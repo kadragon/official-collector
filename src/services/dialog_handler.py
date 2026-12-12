@@ -504,7 +504,6 @@ class DialogHandler(ConfirmDialogReader):
         )
 
     def _review_windows(self, scope: Any) -> dict[tuple[int, ...], Any]:
-        """Snapshot confirmation window identities, including hidden windows."""
         uia = IUIA()
         condition = uia.build_condition(
             title=UIConfig.CONFIRM_BUTTON, control_type="Window"
@@ -530,7 +529,6 @@ class DialogHandler(ConfirmDialogReader):
         timeout: float,
         wait_for_condition: Callable,
     ) -> tuple[tuple[int, ...], Any, str] | None:
-        """Read a single new visible window and retain the wrapper that matched."""
         observed_text = ""
         match = None
 

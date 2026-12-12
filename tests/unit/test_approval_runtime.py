@@ -388,7 +388,6 @@ def test_review_click_leaves_confirmation_to_operator():
 
 
 def review_window(runtime_id, *body_fields, visible=True):
-    """Build a confirmation wrapper with separate body and button descendants."""
     button = Mock()
     button.is_visible.return_value = True
     button.is_enabled.return_value = True
