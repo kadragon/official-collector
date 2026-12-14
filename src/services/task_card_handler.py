@@ -1,4 +1,3 @@
-# Trace: backlog.md - Task-card selection and confirmation fast pass
 """Capture user selection from the complete client unit-task-card chooser."""
 
 from typing import Any, Optional, cast

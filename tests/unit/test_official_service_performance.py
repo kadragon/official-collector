@@ -154,7 +154,6 @@ class TestMaximumTimeoutOptimization:
         )
 
 
-# Trace: backlog.md - Task-card selection and confirmation fast pass
 class TestVerifiedTaskCardSelection:
     """Legacy entry points must use verified selection before approval."""
 

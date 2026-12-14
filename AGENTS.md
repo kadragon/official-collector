@@ -1,6 +1,6 @@
 # Official Collector Agent Rules
 
-Python 3.12+ RPA: pywinauto drives Windows official-document clients; Supabase/pgvector + OpenAI embeddings match handlers and task cards. Entry `src/main.py`. Track work in GitHub Issues and keep durable knowledge in `docs/` and `CHANGELOG.md` (`tasks.md` exists only during an active sprint).
+Python 3.12+ RPA: pywinauto drives Windows official-document clients; Supabase/pgvector + OpenAI embeddings match handlers and task cards. Entry `src/main.py`. Track work in GitHub Issues labeled `task-queue` and keep durable knowledge in `docs/` and `CHANGELOG.md` (`tasks.md` exists only during an active sprint).
 
 ## Docs Index (read on demand)
 
@@ -47,7 +47,7 @@ Boundaries the linter can't express — ✅ do / ⚠️ do carefully / 🚫 neve
 |---|---|
 | ✅ | Construct services in `main.py`; handle errors with `utils/error_handler.py` decorators; wrap I/O with `@log_execution_time` |
 | ⚠️ | `official_service.py` is mid-split (1047 lines); use `iter_all_*` generators for Supabase lists; dead Chroma/Ollama refs — remove on touch, never revive |
-| 🚫 | `shell=True` in subprocess; bare `except`/`pass`; direct commit to `main`; guessing at spec ambiguity — file a queue issue instead |
+| 🚫 | `shell=True` in subprocess; bare `except`/`pass`; direct commit to `main`; guessing at spec ambiguity — file a GitHub issue labeled `task-queue` instead |
 
 ## Language Policy
 

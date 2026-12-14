@@ -1,8 +1,4 @@
-# Backlog
-
-Historical verification notes. Track active work in [GitHub Issues](https://github.com/kadragon/official-collector/issues).
-
-## Next
+# Verification History
 
 ### Stored reception handler resolution — fix/stored-reception-handler-department
 

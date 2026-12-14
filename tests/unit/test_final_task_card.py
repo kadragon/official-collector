@@ -1,4 +1,3 @@
-# Trace: backlog.md - Task-card selection and confirmation fast pass
 """Final task-card learning follows verified client selection and completion."""
 
 from unittest.mock import Mock

@@ -13,7 +13,7 @@ The repo uses GitHub Issues as its work queue. All steps below run inline on the
 
 ## `draft` — Documentation
 
-Ground every claim in current code. Update `docs/`; never change production code in this workflow. File a queue issue for a missing constraint.
+Ground every claim in current code. Update `docs/`; never change production code in this workflow. File a GitHub issue labeled `task-queue` for a missing constraint.
 
 ## `constrain` — Architectural Enforcement
 
@@ -33,9 +33,9 @@ State the question → inspect windows/code paths → report options and tradeof
 
 | Primary workflow | Permitted side-effect |
 |------------------|-----------------------|
-| `code` | File a queue issue on discovering debt or spec ambiguity |
+| `code` | File a GitHub issue labeled `task-queue` on discovering debt or spec ambiguity |
 | `code` | Update owning docs after implementation |
-| `draft` | File a queue issue when a doc reveals missing behavior |
+| `draft` | File a GitHub issue labeled `task-queue` when a doc reveals missing behavior |
 | `sweep` | Fix trivial dead code inline |
 
 Writing production code during `draft` or `sweep` is not permitted.

@@ -1,4 +1,3 @@
-# Trace: backlog.md - Console focus before operator input
 """Focus the owning console regardless of its window title."""
 
 from unittest.mock import Mock

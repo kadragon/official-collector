@@ -11,8 +11,8 @@ Supabase (pgvector) and OpenAI embeddings power intelligent handler/task-card ma
 - **Performance**: `utils/performance_logger.py` instruments OpenAI, Supabase, and RPA hotspots.
 
 ## Work Queue & Knowledge Map
-- [GitHub Issues](https://github.com/kadragon/official-collector/issues) - work queue (`tasks.md` exists only during an active sprint).
-- `backlog.md` - historical verification notes.
+- [GitHub Issues labeled `task-queue`](https://github.com/kadragon/official-collector/issues?q=is%3Aissue+is%3Aopen+label%3Atask-queue) - work queue (`tasks.md` exists only during an active sprint).
+- `docs/verification-history.md` - historical verification notes.
 - `CHANGELOG.md` - one line per completed item (detail lives in git history).
 - `docs/` - durable knowledge (`runbook.md`, `architecture.md`, `conventions.md`, `workflows.md`).
 Follow the loop: read `docs/` -> pick an issue -> add/update tests -> implement -> refactor -> link the issue in the PR -> append a `CHANGELOG.md` line.
@@ -48,5 +48,5 @@ uv run pylint src/
 ## Need To Know
 - Read the owning docs and issue before coding. Reference the issue or sprint title in each commit.
 - Interactive prompts during DocumentProcessor fallback must include timeouts to keep RPA flows safe.
-- When ambiguity exists in specs, file a queue issue instead of guessing.
+- When ambiguity exists in specs, file a GitHub issue labeled `task-queue` instead of guessing.
 - Production safety: set `ENVIRONMENT=production` to block destructive operations; the `--delete` workflow requires explicit opt-in there.

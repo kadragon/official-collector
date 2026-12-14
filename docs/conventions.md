@@ -4,7 +4,7 @@ Rules agents get wrong that the linter does not own. Tooling-owned style (black,
 
 ## Trace Headers
 
-Every code change cites its backlog item. New/edited source files carry:
+Every code change cites its GitHub issue labeled `task-queue` or sprint title. New/edited source files carry:
 
 ```python
 # Trace: <issue reference or sprint title>
@@ -12,7 +12,7 @@ Every code change cites its backlog item. New/edited source files carry:
 
 Old `spec_id`/`task_id` headers remain as history; replace with the one-liner on touch, never add new `SPEC-*`/`TASK-*` IDs.
 
-Commits reference the issue or sprint title as well. File a queue issue for unresolved spec ambiguity.
+Commits reference the issue or sprint title as well. File a GitHub issue labeled `task-queue` for unresolved spec ambiguity.
 
 ## Git Conventions
 
@@ -29,7 +29,7 @@ Commits reference the issue or sprint title as well. File a queue issue for unre
 | `[CONSTRAINT]` | Structural guards (lint rule, CI check, schema) |
 | `[DOCS]` | Documentation only |
 | `[HARNESS]` | Skill / hook / agent-instruction changes |
-| `[PLAN]` | Backlog / task-queue changes |
+| `[PLAN]` | Task-queue changes |
 
 Branch before the first edit of any task: `git checkout -b <type>/<slug>`. Never commit directly to `main`.
 

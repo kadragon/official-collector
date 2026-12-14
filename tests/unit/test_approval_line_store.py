@@ -1,4 +1,3 @@
-# Trace: backlog.md Review Backlog - approval-decision-memory assigned reuse
 """Unit tests for the local-only approval_lines store (SQLite + sqlite-vec).
 
 Mirrors the reception/card store contract: ordered approvers JSON, KNN

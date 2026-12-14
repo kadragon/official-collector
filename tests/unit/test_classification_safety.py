@@ -1,4 +1,3 @@
-# Trace: backlog.md - Task-card selection and confirmation fast pass
 """Regressions for document identity, reception evidence and failed learning."""
 
 from unittest.mock import MagicMock, Mock

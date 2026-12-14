@@ -266,7 +266,6 @@ class TestExtractTitleFromApproval:
         assert extracted == "Korean 한글 English Mixed"
 
 
-# Trace: backlog.md - Unknown document stage must stop before completion
 class TestClassifyStage:
     """Tests for the 1/2/3 document-stage splitter (docs/design/document-stages.md)."""
 
