@@ -1,4 +1,3 @@
-# Trace: backlog.md - Approval decision memory / Reception fallback / Assigned reuse
 """Decision reuse uses local embeddings and learns only verified approval lines."""
 
 from types import SimpleNamespace

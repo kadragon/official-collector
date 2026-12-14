@@ -1,4 +1,3 @@
-# Trace: backlog.md - Task-card selection and confirmation fast pass
 """Confirmation workflows read bodies once and reject unrelated prompts."""
 
 from unittest.mock import Mock

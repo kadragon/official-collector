@@ -1,4 +1,3 @@
-# Trace: backlog.md - Approval decision memory / Stored reception handler resolution
 """Composition and stage dispatch tests without external services or GUI actions."""
 
 from unittest.mock import Mock
@@ -123,7 +122,6 @@ def test_final_handler_requires_completion_confirmation(
         [("접수", "Reception"), ("결재", "Superior"), ("업무담당자", "Me")],
     ],
 )
-# Trace: backlog.md - Unknown document stage must stop before completion
 def test_run_unverified_own_stage_never_completes_document(monkeypatch, members):
     app = main.Main.__new__(main.Main)
     app.auto_continue = True

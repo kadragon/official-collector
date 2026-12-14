@@ -1,4 +1,3 @@
-# Trace: backlog.md - Approval decision memory / Assigned reuse
 """RPA boundaries use disposable dialog doubles; no live document mutations."""
 
 from types import SimpleNamespace

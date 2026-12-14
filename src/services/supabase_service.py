@@ -3,7 +3,6 @@ Supabase 데이터베이스 서비스 클래스
 벡터 유사도 검색, CRUD 연산, 배치 업데이트 기능 제공
 """
 
-# Trace: backlog.md - Approval decision memory / Approval store
 
 import logging
 from typing import (

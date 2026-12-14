@@ -6,7 +6,6 @@ while keeping the newer helper functions introduced during the Supabase
 migration.
 """
 
-# Trace: backlog.md - Unknown document stage must stop before completion
 
 from __future__ import annotations
 

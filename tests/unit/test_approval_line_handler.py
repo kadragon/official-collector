@@ -1,4 +1,3 @@
-# Trace: backlog.md - Build 접수 approval line from org chart in predetermined order
 """Tests for ApprovalLineHandler (org-chart approval line, predetermined order)."""
 
 import pytest

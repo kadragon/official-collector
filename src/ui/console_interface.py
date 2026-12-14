@@ -1,4 +1,3 @@
-# Trace: backlog.md - Console focus before operator input
 """
 Unified Console Interface
 

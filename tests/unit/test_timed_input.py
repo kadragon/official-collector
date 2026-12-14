@@ -1,4 +1,3 @@
-# Trace: backlog.md - Approval decision memory / Assigned reuse
 """Bounded console input must not leave background stdin readers behind."""
 
 from collections import deque
