@@ -1,4 +1,4 @@
-# Trace: #135, #140
+# Trace: #135, #137, #140
 """
 공문 처리기를 제어하는 모듈.
 pywinauto를 활용하여 전자결재 및 접수 창과 상호작용합니다.
@@ -16,7 +16,7 @@ from utils.error_handler import setup_logger, handle_pywinauto_error
 from utils.rpa_errors import COMError, RPA_ERRORS
 from utils.performance_logger import log_execution_time
 from utils.wait_helpers import wait_for_poll_interval, wait_for_ui_settle
-from dialogs.dialog_classifier import DialogClassifier, DialogAction
+from dialogs.dialog_classifier import DialogClassifier
 
 # Import new modular components
 from services.window_manager import WindowManager
@@ -310,35 +310,17 @@ class OfficialCollector:
     @log_execution_time(logger)
     @handle_pywinauto_error("Reviewed document approval", logger, default_return=False)
     def approve_reviewed_document(self, title: str) -> bool:
-        """Submit the consented document, then wait for a verified flow transition."""
-        if self.get_official_title() != title:
-            logger.warning("Reviewed document changed before submission")
-            return False
-        original_title = self.dlg.window_text()
-        if not self.click_review_approval_button():
-            return False
-        if not self.dialog_handler.confirm_reviewed_approval(self._wait_for_condition):
-            return False
-        transitioned = self._wait_for_condition(
-            lambda: self._review_transition_ready(original_title),
-            timeout=TimeoutConfig.REVIEW_RESULT_WAIT,
-        )
-        if not transitioned:
-            logger.warning(
-                "Reviewed approval has no verified result/next document: observed=%r",
-                self.dialog_handler.get_confirm_dialog_text(),
-            )
-        return transitioned
+        """Submit the consented document and require a new approval result window."""
 
-    def _review_transition_ready(self, original_title: str) -> bool:
-        """Accept a known next/exit result or a changed document, not another approval."""
-        text = self.dialog_handler.get_confirm_dialog_text()
-        action = self.dialog_classifier.classify_dialog_action(text)
-        if action in (DialogAction.CONTINUE, DialogAction.EXIT):
-            return True
-        if text.strip():
-            return False
-        return bool(self.dlg.window_text() != original_title)
+        def click_if_current() -> bool:
+            if self.get_official_title() != title:
+                logger.warning("Reviewed document changed before submission")
+                return False
+            return bool(self.click_review_approval_button())
+
+        return self.dialog_handler.submit_reviewed_approval(
+            click_if_current, self._wait_for_condition
+        )
 
     @log_execution_time(logger)
     def get_reception_members(self, department: str) -> tuple[str, List[str]]:
