@@ -7,7 +7,6 @@ L2-normalized (LocalEmbeddingService guarantees this); cosine similarity is
 derived from sqlite-vec L2 distance as ``1 - d^2 / 2``.
 """
 
-
 import json
 import logging
 import sqlite3

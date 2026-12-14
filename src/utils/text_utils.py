@@ -6,7 +6,6 @@ while keeping the newer helper functions introduced during the Supabase
 migration.
 """
 
-
 from __future__ import annotations
 
 import hashlib
